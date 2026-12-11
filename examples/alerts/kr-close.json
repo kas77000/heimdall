@@ -1,0 +1,117 @@
+{
+  "connections": [],
+  "scripts": [],
+  "alerts": [
+    {
+      "name": "KR Rem Qty",
+      "description": "Today's .KS orders (not .KQ) whose fixmsg carries the 9012 sub-tag 15=1 (they go in the close) and whose last state in target_state is activated; remaining = size - make (last make in target_state). Close work orders are the workorder children whose venue contains CLOSE, last row per child (its rows are state snapshots), counted only when their last state is activated. Fires when an order's remaining quantity is more than the size of its close work orders: that part would not trade in the close. Run at 14:20 Hong Kong time (15:20 in Seoul, when the closing call starts), weekdays.",
+      "group": "Close",
+      "severity": "critical",
+      "enabled": false,
+      "interval_secs": 0,
+      "once_a_day": false,
+      "steps": [
+        {
+          "kind": "kdb",
+          "name": "orders",
+          "connection": "OMS RT",
+          "mode": "raw",
+          "raw_q": "{[d] t:select date,id_server,id_target,basket,trader,sym,side,size,fixmsg from target where date=d, sym like \"*.KS\", fixmsg like \"*15=1*\"; inclose:{s:\";\" vs x; v:(enlist \"\"),raze {\"^\" vs 5_x} each s where s like \"9012=*\"; any v like \"15=1\"}; t:select from t where inclose each string fixmsg; ids:exec distinct id_target from t; s:select state:last state, make:last make by date,id_server,id_target from target_state where date=d, id_target in ids; r:select from (t lj s) where state=`activated; r:update make:0^make, remaining:size-0^make from r; w:select size:last size, state:last state by date,id_server,id_target,id_work from workorder where date=d, id_target in r`id_target, (upper string venue) like \"*CLOSE*\"; w:select close_wo_count:count i, close_wo_qty:sum size by date,id_server,id_target from w where state=`activated; r:update close_wo_count:0^close_wo_count, close_wo_qty:0^close_wo_qty from r lj w; select date,id_server,id_target,basket,trader,sym,side,size,make,remaining,close_wo_count,close_wo_qty, shortfall:remaining-close_wo_qty from r}[.z.D]",
+          "note": "Activated .KS close orders (9012 15=1) with remaining = size - make, and the size of their activated CLOSE work orders"
+        },
+        {
+          "kind": "compute",
+          "name": "short",
+          "source": "orders",
+          "where": "shortfall > 0",
+          "note": "Orders whose remaining quantity is not covered by close work orders"
+        }
+      ],
+      "condition": {
+        "type": "has_rows",
+        "step": "short"
+      },
+      "rearm": {
+        "mode": "every_run"
+      },
+      "channels": {
+        "gjallarhorn": {
+          "enabled": true,
+          "audience": []
+        }
+      },
+      "tags": [
+        "close",
+        "korea"
+      ]
+    },
+    {
+      "name": "KR Close Participation",
+      "description": "Today's .KS orders (not .KQ) whose fixmsg carries the 9012 sub-tag 15=1 (they go in the close) and whose last state in target_state is activated; remaining = size - make (last make in target_state). Grouped by basket, sym and side (orders, size, make, remaining), with the stock's latest AVGMOC from target_column linked by sym. Fires when remaining is 25% of AVGMOC or more, or when a stock has no AVGMOC (its participation cannot be checked). Run at 14:21 Hong Kong time, weekdays.",
+      "group": "Close",
+      "severity": "critical",
+      "enabled": false,
+      "interval_secs": 0,
+      "once_a_day": false,
+      "steps": [
+        {
+          "kind": "kdb",
+          "name": "baskets",
+          "connection": "OMS RT",
+          "mode": "raw",
+          "raw_q": "{[d] t:select date,id_server,id_target,basket,trader,sym,side,size,fixmsg from target where date=d, sym like \"*.KS\", fixmsg like \"*15=1*\"; inclose:{s:\";\" vs x; v:(enlist \"\"),raze {\"^\" vs 5_x} each s where s like \"9012=*\"; any v like \"15=1\"}; t:select from t where inclose each string fixmsg; ids:exec distinct id_target from t; s:select state:last state, make:last make by date,id_server,id_target from target_state where date=d, id_target in ids; r:select from (t lj s) where state=`activated; r:update make:0^make, remaining:size-0^make from r; g:0!select n_orders:count id_target, size:sum size, make:sum make, remaining:sum remaining by basket,sym,side from r; a:select avgmoc_time:last time, AVGMOC:last dvalue by sym from `time xasc select time,sym,dvalue from target_column where id_target in r`id_target, cname=`AVGMOC; g lj a}[.z.D]",
+          "note": "Activated .KS close orders (9012 15=1) by basket, sym, side, with the latest AVGMOC of the sym"
+        },
+        {
+          "kind": "compute",
+          "name": "breach",
+          "source": "baskets",
+          "derive": [
+            {
+              "column": "pct_of_avgmoc",
+              "expr": "round(remaining / AVGMOC * 100, 1)"
+            }
+          ],
+          "where": "pct_of_avgmoc >= 25 or isnull(AVGMOC)",
+          "note": "Remaining at 25% of AVGMOC or more, or no AVGMOC to check against"
+        }
+      ],
+      "condition": {
+        "type": "has_rows",
+        "step": "breach"
+      },
+      "rearm": {
+        "mode": "every_run"
+      },
+      "channels": {
+        "gjallarhorn": {
+          "enabled": true,
+          "audience": []
+        }
+      },
+      "tags": [
+        "close",
+        "korea",
+        "participation"
+      ]
+    }
+  ],
+  "schedules": [
+    {
+      "alert": "KR Rem Qty",
+      "action": "run",
+      "cron": "20 14 * * 1-5",
+      "tz": "Asia/Hong_Kong",
+      "active": true,
+      "note": "14:20 HKT = 15:20 KST, the start of the KRX closing call"
+    },
+    {
+      "alert": "KR Close Participation",
+      "action": "run",
+      "cron": "21 14 * * 1-5",
+      "tz": "Asia/Hong_Kong",
+      "active": true,
+      "note": "14:21 HKT, a minute after KR Rem Qty"
+    }
+  ]
+}
