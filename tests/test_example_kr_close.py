@@ -64,11 +64,18 @@ def test_both_alerts_are_valid_and_run_only_from_their_schedule():
         Schedule.model_validate({k: v for k, v in s.items() if k != "alert"} | {"alert_id": 1})
 
 
-def test_rem_qty_counts_only_activated_close_work_orders():
+def test_rem_qty_counts_close_work_orders_open_at_the_exchange_or_filled():
+    # A work order's state (ai3 OrderStateType, lower case, ":<kill reason>" sometimes appended):
+    # activated = built, not sent yet; transmitted = sent, waiting for its ack; acked / leave = open
+    # at the exchange; filled = done. The check: was all the remaining sent to the close?
     q = _alert("KR Rem Qty").steps[0].raw_q
-    assert '(upper string venue) like "*CLOSE*"' in q
+    wo = q[q.index("from workorder"):]
+    assert '(upper string venue) like "*CLOSE*"' in wo
     assert "by date,id_server,id_target,id_work from workorder" in q        # last row per child, not every row
-    assert "from w where state=`activated" in q
+    assert 'st:`$first each ":" vs/: string state' in wo                    # the kill reason does not hide the state
+    assert "where st in `transmitted`acked`leave`filled" in wo and "activated" not in wo
+    assert "close_wo_qty:sum 0|size-0^make" in wo                          # what is left on them: fills are in make already
+    assert "open:last open, leave:last leave" in q and "make,open,leave,remaining" in q
 
 
 def test_rem_qty_flags_what_the_close_work_orders_do_not_cover():
