@@ -41,6 +41,11 @@ def _bundle() -> dict:
     return json.loads(FILE.read_text(encoding="utf-8"))
 
 
+def _q(name) -> str:
+    """The alert's q with its layout folded: one space wherever the file breaks a line."""
+    return " ".join(_alert(name).steps[0].raw_q.split())
+
+
 def _alert(name) -> Alert:
     (a,) = [a for a in _bundle()["alerts"] if a["name"] == name]
     return Alert.model_validate(a)
@@ -52,7 +57,7 @@ def test_both_alerts_are_valid_and_run_only_from_their_schedule():
         assert validate(a, CONNS, {}) == []
         assert a.interval_secs == 0 and a.rearm.mode == "every_run"          # once a day, every breach notifies
         assert a.channels.gjallarhorn.enabled and a.channels.gjallarhorn.audience == []   # every trader
-        q = a.steps[0].raw_q
+        q = _q(name)
         assert q.count("[") == q.count("]") and q.count("{") == q.count("}") and q.count("(") == q.count(")")
         assert 'sym like "*.KS"' in q and ".KQ" not in q
         assert "state=`activated" in q and "remaining:size-0^make" in q
@@ -68,7 +73,7 @@ def test_rem_qty_counts_close_work_orders_open_at_the_exchange_or_filled():
     # A work order's state (ai3 OrderStateType, lower case, ":<kill reason>" sometimes appended):
     # activated = built, not sent yet; transmitted = sent, waiting for its ack; acked / leave = open
     # at the exchange; filled = done. The check: was all the remaining sent to the close?
-    q = _alert("KR Rem Qty").steps[0].raw_q
+    q = _q("KR Rem Qty")
     wo = q[q.index("from workorder"):]
     assert '(upper string venue) like "*CLOSE*"' in wo
     assert "by date,id_server,id_target,id_work from workorder" in q        # last row per child, not every row
@@ -90,9 +95,21 @@ def test_rem_qty_is_quiet_when_every_order_is_covered():
 
 
 def test_participation_groups_like_the_desk_and_links_avgmoc_by_sym():
-    q = _alert("KR Close Participation").steps[0].raw_q
+    q = _q("KR Close Participation")
     assert "by basket,sym,side from r" in q
-    assert "by sym from `time xasc" in q and "cname=`AVGMOC" in q and "g lj a" in q
+    assert "from target_column where id_target in r`id_target, cname=`AVGMOC" in q
+    assert "by sym from `time xasc c" in q and "g lj a" in q
+
+
+def test_the_queries_are_laid_out_as_q_reads_them():
+    # Sent as typed: q reads a line break inside the lambda as a space only when the next line
+    # is indented, so the lambda opens at column 0 and every other line starts with a space.
+    # No q comment either: a " /" would end the line's code.
+    for name in ("KR Rem Qty", "KR Close Participation"):
+        lines = _alert(name).steps[0].raw_q.split("\n")
+        assert len(lines) > 10 and lines[0] == "{[d]" and lines[-1] == " }[.z.D]"
+        assert all(line.startswith(" ") for line in lines[1:]) and "\t" not in "".join(lines)
+        assert not any(" /" in line for line in lines)
 
 
 def test_participation_flags_25_pct_of_avgmoc_or_no_avgmoc():
