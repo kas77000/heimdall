@@ -1169,6 +1169,10 @@ function New-Table($it) {
         }
         $dt.Rows.Add($row)
     }
+    # Marks the rows the column filters keep; never shown.
+    $keep = $dt.Columns.Add("keep", [bool])
+    $keep.DefaultValue = $true
+    foreach ($row in $dt.Rows) { $row["keep"] = $true }
     return , $dt          # the comma: a DataTable returned bare would be unrolled into its rows
 }
 
@@ -1330,36 +1334,59 @@ function Show-Detail($it) {
     }
 }
 
-# A filter box under each column header, opened from its icon. All the boxes filled in apply together. Text matches
-# anywhere, case ignored; on a number column ">100", "<=5", "=0" or "<>0" compare instead.
+# A filter box under each column header, opened from its icon. All the boxes filled in apply together.
+# A cell matches when it contains the text as typed, or when the text, read as a regular expression,
+# matches it (case ignored both ways): "ks" and "^00.*KS$" both work, and "AB[1]" still finds itself.
+# On a number column ">100", "<=5", "=0" or "<>0" compare instead. The rows kept are marked in the
+# table's hidden "keep" column, which the view filters on.
 $FilterBoxes = @()
 $Invariant = [Globalization.CultureInfo]::InvariantCulture
+$RegexOptions = [Text.RegularExpressions.RegexOptions]"IgnoreCase, CultureInvariant"
 
-function Get-RowFilter($view) {
-    $parts = @()
-    foreach ($b in $script:FilterBoxes) {
-        $q = $b.Text.Trim()
-        if (-not $q) { continue }
-        $c = "c$($b.Tag)"
-        $isNum = $view.Table.Columns[$c].DataType -eq [double]
-        $m = [regex]::Match($q, '^(>=|<=|<>|!=|>|<|=)\s*(-?\d+(?:\.\d+)?)$')
-        if ($isNum -and $m.Success) {
-            $op = $m.Groups[1].Value -replace '!=', '<>'
-            $parts += "$c $op " + [double]::Parse($m.Groups[2].Value, $Invariant).ToString($Invariant)
-        } else {
-            # LIKE's own wildcards and brackets are matched as themselves.
-            $lit = ($q -replace "'", "''") -replace '([\*%\[\]])', '[$1]'
-            $col = if ($isNum) { "CONVERT($c, 'System.String')" } else { $c }
-            $parts += "$col LIKE '*$lit*'"
+function New-CellTest([string]$q, [bool]$isNum) {
+    $m = [regex]::Match($q, '^(>=|<=|<>|!=|>|<|=)\s*(-?\d+(?:\.\d+)?)$')
+    if ($isNum -and $m.Success) {
+        return @{ op = ($m.Groups[1].Value -replace '!=', '<>'); num = [double]::Parse($m.Groups[2].Value, $Invariant) }
+    }
+    $rx = $null
+    # A slow pattern gives up after 50 ms rather than freeze the window; an invalid one is text only.
+    try { $rx = New-Object Text.RegularExpressions.Regex($q, $RegexOptions, [TimeSpan]::FromMilliseconds(50)) } catch {}
+    @{ op = ""; text = $q; rx = $rx }
+}
+
+function Test-Cell($test, $v) {
+    if ($test.op) {
+        if ($v -is [DBNull] -or $null -eq $v) { return $false }
+        $d = [double]$v
+        switch ($test.op) {
+            ">" { return $d -gt $test.num }  "<" { return $d -lt $test.num }
+            ">=" { return $d -ge $test.num } "<=" { return $d -le $test.num }
+            "=" { return $d -eq $test.num }  "<>" { return $d -ne $test.num }
         }
     }
-    $parts -join " AND "
+    $s = if ($v -is [DBNull] -or $null -eq $v) { "" } elseif ($v -is [double]) { $v.ToString($Invariant) } else { [string]$v }
+    if ($s.IndexOf($test.text, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
+    if ($test.rx) { try { return $test.rx.IsMatch($s) } catch { return $false } }
+    $false
 }
 
 function Update-TableFilter {
     $view = (Get-InboxControl "DRows").ItemsSource
     if ($null -eq $view) { return }
-    $view.RowFilter = Get-RowFilter $view
+    $dt = $view.Table
+    $tests = @()
+    foreach ($b in $script:FilterBoxes) {
+        $q = $b.Text.Trim()
+        if (-not $q) { continue }
+        $i = [int]$b.Tag
+        $tests += @{ i = $i; t = (New-CellTest $q ($dt.Columns[$i].DataType -eq [double])) }
+    }
+    foreach ($row in $dt.Rows) {
+        $keep = $true
+        foreach ($x in $tests) { if (-not (Test-Cell $x.t $row[$x.i])) { $keep = $false; break } }
+        if ($row["keep"] -ne $keep) { $row["keep"] = $keep }
+    }
+    $view.RowFilter = $(if ($tests.Count) { "keep = true" } else { "" })
     Update-TableCount $Items[$Selected]
 }
 
@@ -1410,7 +1437,7 @@ function New-ColumnHeader([string]$name, [int]$i) {
     $box.FontSize = 12
     $box.FontWeight = "Normal"
     $box.MinWidth = 70
-    $box.ToolTip = "Show the rows containing this text. On a number column, >100, <=5 or =0 also work. Esc clears and closes it."
+    $box.ToolTip = "Show the rows containing this text, or matching it as a regular expression (^00.*KS$, buy|sell). On a number column, >100, <=5 or =0 also work. Esc clears and closes it."
     $hint = New-Object System.Windows.Controls.TextBlock
     $hint.Text = "filter"
     $hint.FontSize = 12
@@ -1579,6 +1606,7 @@ function New-Inbox {
     (Get-InboxControl "Logo").Source = Get-WpfImage 96
     (Get-InboxControl "DRows").Add_AutoGeneratingColumn({
             param($g, $e)
+            if ($e.PropertyName -eq "keep") { $e.Cancel = $true; return }
             $i = [int]$e.PropertyName.Substring(1)
             $e.Column.Header = New-ColumnHeader ([string]@($g.Tag)[$i]) $i
         })
@@ -1610,7 +1638,7 @@ function New-Inbox {
             # The rows as the trader sees them: sorted and filtered.
             # Not $rows = if ...: a lone row would be unrolled into its values.
             $rows = $it.data
-            if ($null -ne $view) { $rows = @(); foreach ($rv in $view) { $rows += , $rv.Row.ItemArray } }
+            if ($null -ne $view) { $rows = @(); foreach ($rv in $view) { $rows += , @($rv.Row.ItemArray)[0..($it.columns.Count - 1)] } }
             foreach ($r in $rows) {
                 $lines += (@($r) | ForEach-Object { if ($null -eq $_ -or $_ -is [DBNull]) { "" } else { "$_" -replace "[`t`r`n]", " " } }) -join "`t"
             }
