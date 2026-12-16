@@ -1308,13 +1308,20 @@ function Show-Detail($it) {
     }
     Show-Info $it $colour
     $grid = Get-InboxControl "DRows"
-    $grid.Tag = @($it.columns)
-    $grid.ItemsSource = $null
     if ($shown) {
         (Get-InboxControl "DRowsBox").Visibility = "Visible"
-        $grid.ItemsSource = (New-Table $it).DefaultView
+        # The list is redrawn at every poll; an alert's rows never change, so the table it already
+        # shows is kept, and with it the trader's sorting and scrolling.
+        if (-not ($null -ne $grid.ItemsSource -and $grid.Uid -eq $it.id)) {
+            $grid.ItemsSource = $null
+            $grid.Tag = @($it.columns)
+            $grid.Uid = $it.id
+            $grid.ItemsSource = (New-Table $it).DefaultView
+        }
         (Get-InboxControl "DCount").Text = if ($it.total -gt $shown) { "the first $shown of $($it.total) rows" } else { "" }
     } else {
+        $grid.ItemsSource = $null
+        $grid.Uid = ""
         (Get-InboxControl "DRowsBox").Visibility = "Collapsed"
         (Get-InboxControl "DCount").Text = ""
     }
