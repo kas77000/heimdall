@@ -603,6 +603,7 @@ $Styles = @'
     <Setter Property="BorderBrush" Value="#2C2E3C"/>
     <Setter Property="BorderThickness" Value="0,0,1,1"/>
     <Setter Property="FontWeight" Value="Medium"/>
+    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
   </Style>
   <Style TargetType="DataGridCell">
     <Setter Property="Padding" Value="10,5"/>
@@ -1028,7 +1029,7 @@ $InboxXaml = @"
         </Border>
         <DockPanel Grid.Row="5" Margin="0,16,0,0" LastChildFill="False">
           <Button x:Name="Ack" DockPanel.Dock="Left" Style="{StaticResource Primary}" Content="Acknowledge"/>
-          <Button x:Name="Copy" DockPanel.Dock="Left" Content="Copy rows" ToolTip="Paste into Excel"/>
+          <Button x:Name="Copy" DockPanel.Dock="Left" Content="Copy rows" ToolTip="The rows shown, sorted and filtered as they are. Paste into Excel"/>
           <TextBlock x:Name="DCount" DockPanel.Dock="Left" Foreground="#8B8EA0" VerticalAlignment="Center" Margin="6,0,0,0"/>
           <Button x:Name="Next" DockPanel.Dock="Right" Margin="0" Content="Next  &#x203A;"/>
           <Button x:Name="Prev" DockPanel.Dock="Right" Content="&#x2039;  Previous"/>
@@ -1314,17 +1315,137 @@ function Show-Detail($it) {
         # shows is kept, and with it the trader's sorting and scrolling.
         if (-not ($null -ne $grid.ItemsSource -and $grid.Uid -eq $it.id)) {
             $grid.ItemsSource = $null
+            $script:FilterBoxes = @()          # the new headers bring their own
             $grid.Tag = @($it.columns)
             $grid.Uid = $it.id
             $grid.ItemsSource = (New-Table $it).DefaultView
         }
-        (Get-InboxControl "DCount").Text = if ($it.total -gt $shown) { "the first $shown of $($it.total) rows" } else { "" }
+        Update-TableCount $it
     } else {
         $grid.ItemsSource = $null
         $grid.Uid = ""
+        $script:FilterBoxes = @()
         (Get-InboxControl "DRowsBox").Visibility = "Collapsed"
         (Get-InboxControl "DCount").Text = ""
     }
+}
+
+# A filter box under each column header, opened from its icon. All the boxes filled in apply together. Text matches
+# anywhere, case ignored; on a number column ">100", "<=5", "=0" or "<>0" compare instead.
+$FilterBoxes = @()
+$Invariant = [Globalization.CultureInfo]::InvariantCulture
+
+function Get-RowFilter($view) {
+    $parts = @()
+    foreach ($b in $script:FilterBoxes) {
+        $q = $b.Text.Trim()
+        if (-not $q) { continue }
+        $c = "c$($b.Tag)"
+        $isNum = $view.Table.Columns[$c].DataType -eq [double]
+        $m = [regex]::Match($q, '^(>=|<=|<>|!=|>|<|=)\s*(-?\d+(?:\.\d+)?)$')
+        if ($isNum -and $m.Success) {
+            $op = $m.Groups[1].Value -replace '!=', '<>'
+            $parts += "$c $op " + [double]::Parse($m.Groups[2].Value, $Invariant).ToString($Invariant)
+        } else {
+            # LIKE's own wildcards and brackets are matched as themselves.
+            $lit = ($q -replace "'", "''") -replace '([\*%\[\]])', '[$1]'
+            $col = if ($isNum) { "CONVERT($c, 'System.String')" } else { $c }
+            $parts += "$col LIKE '*$lit*'"
+        }
+    }
+    $parts -join " AND "
+}
+
+function Update-TableFilter {
+    $view = (Get-InboxControl "DRows").ItemsSource
+    if ($null -eq $view) { return }
+    $view.RowFilter = Get-RowFilter $view
+    Update-TableCount $Items[$Selected]
+}
+
+function Update-TableCount($it) {
+    $view = (Get-InboxControl "DRows").ItemsSource
+    $text = ""
+    if ($it -and $null -ne $view) {
+        $shown = $it.data.Count
+        $text = if ($it.total -gt $shown) { "the first $shown of $($it.total) rows" } else { "" }
+        if ($view.RowFilter) {
+            $text = "$($view.Count) of $shown rows match the filters" + $(if ($it.total -gt $shown) { " (the first $shown of $($it.total) sent)" } else { "" })
+        }
+    }
+    (Get-InboxControl "DCount").Text = $text
+}
+
+function Set-FilterIcon($box) {
+    # The icon stays lit while its column filters the rows, even with the box closed.
+    $icon = $box.Parent.Parent.Children[0].Children[0]
+    $icon.Foreground = Brush $(if ($box.Text.Trim()) { "#7765EA" } else { "#6E7183" })
+}
+
+function New-ColumnHeader([string]$name, [int]$i) {
+    # The column name, and a filter icon; the box under it opens with a click on the icon.
+    # A TextBlock, not the bare name: WPF would read "_" in "limit_up" as a keyboard shortcut.
+    $label = New-Object System.Windows.Controls.TextBlock
+    $label.Text = $name
+    $label.VerticalAlignment = "Center"
+    $icon = New-Object System.Windows.Controls.TextBlock
+    $icon.Text = [string][char]0xE71C                 # Segoe MDL2's funnel
+    $icon.FontFamily = "Segoe MDL2 Assets"
+    $icon.FontSize = 11
+    $icon.FontWeight = "Normal"
+    $icon.Foreground = Brush "#6E7183"
+    $icon.Margin = "10,0,0,0"
+    $icon.Padding = "2"
+    $icon.VerticalAlignment = "Center"
+    $icon.Background = Brush "#00000000"              # clickable around the glyph too
+    $icon.Cursor = [System.Windows.Input.Cursors]::Hand
+    $icon.ToolTip = "Filter this column"
+    $top = New-Object System.Windows.Controls.DockPanel
+    [System.Windows.Controls.DockPanel]::SetDock($icon, "Right")
+    [void]$top.Children.Add($icon)
+    [void]$top.Children.Add($label)
+
+    $box = New-Object System.Windows.Controls.TextBox
+    $box.Tag = $i
+    $box.FontSize = 12
+    $box.FontWeight = "Normal"
+    $box.MinWidth = 70
+    $box.ToolTip = "Show the rows containing this text. On a number column, >100, <=5 or =0 also work. Esc clears and closes it."
+    $hint = New-Object System.Windows.Controls.TextBlock
+    $hint.Text = "filter"
+    $hint.FontSize = 12
+    $hint.FontWeight = "Normal"
+    $hint.Foreground = Brush "#6E7183"
+    $hint.Margin = "9,5,0,0"
+    $hint.IsHitTestVisible = $false
+    $cell = New-Object System.Windows.Controls.Grid
+    $cell.Margin = "0,6,0,0"
+    $cell.Visibility = "Collapsed"
+    [void]$cell.Children.Add($box)
+    [void]$cell.Children.Add($hint)
+    $icon.Tag = $box
+    $icon.Add_MouseLeftButtonDown({
+            param($s, $e)
+            $e.Handled = $true                         # a click on the icon does not sort the column
+            $c = $s.Tag.Parent
+            if ($c.Visibility -eq "Visible") { $c.Visibility = "Collapsed" }
+            else { $c.Visibility = "Visible"; [void]$s.Tag.Focus() }
+        })
+    $box.Add_TextChanged({
+            param($s)
+            $s.Parent.Children[1].Visibility = $(if ($s.Text) { "Collapsed" } else { "Visible" })
+            Set-FilterIcon $s
+            Update-TableFilter
+        })
+    $box.Add_PreviewKeyDown({
+            param($s, $e)
+            if ($e.Key -eq "Escape") { $s.Text = ""; $s.Parent.Visibility = "Collapsed"; $e.Handled = $true }
+        })
+    $script:FilterBoxes += $box
+    $panel = New-Object System.Windows.Controls.StackPanel
+    [void]$panel.Children.Add($top)
+    [void]$panel.Children.Add($cell)
+    , $panel
 }
 
 function Get-NavIds {
@@ -1459,10 +1580,7 @@ function New-Inbox {
     (Get-InboxControl "DRows").Add_AutoGeneratingColumn({
             param($g, $e)
             $i = [int]$e.PropertyName.Substring(1)
-            # A TextBlock, not the bare name: WPF would read "_" in "limit_up" as a keyboard shortcut.
-            $h = New-Object System.Windows.Controls.TextBlock
-            $h.Text = [string]@($g.Tag)[$i]
-            $e.Column.Header = $h
+            $e.Column.Header = New-ColumnHeader ([string]@($g.Tag)[$i]) $i
         })
     (Get-InboxControl "Prev").Add_Click({ Move-Selection -1 })
     (Get-InboxControl "Next").Add_Click({ Move-Selection 1 })
@@ -1488,7 +1606,14 @@ function New-Inbox {
             $it = $Items[$Selected]
             if (-not $it) { return }
             $lines = @(($it.columns) -join "`t")
-            foreach ($r in $it.data) { $lines += (@($r) | ForEach-Object { if ($null -eq $_) { "" } else { "$_" -replace "[`t`r`n]", " " } }) -join "`t" }
+            $view = (Get-InboxControl "DRows").ItemsSource
+            # The rows as the trader sees them: sorted and filtered.
+            # Not $rows = if ...: a lone row would be unrolled into its values.
+            $rows = $it.data
+            if ($null -ne $view) { $rows = @(); foreach ($rv in $view) { $rows += , $rv.Row.ItemArray } }
+            foreach ($r in $rows) {
+                $lines += (@($r) | ForEach-Object { if ($null -eq $_ -or $_ -is [DBNull]) { "" } else { "$_" -replace "[`t`r`n]", " " } }) -join "`t"
+            }
             [System.Windows.Clipboard]::SetText($lines -join "`r`n")
         })
     (Get-InboxControl "Mute").Add_Click({ Switch-Mute; Update-Inbox })
