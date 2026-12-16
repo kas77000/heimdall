@@ -260,6 +260,20 @@ def test_the_trader_app_does_not_flood_a_new_pc_with_old_alerts(share, tmp_path)
 
 
 @pytest.mark.skipif(not POWERSHELL, reason="Windows PowerShell only")
+@pytest.mark.parametrize("n", [1, 2])
+def test_the_trader_app_keeps_each_row_across_its_columns(share, tmp_path, n):
+    # One row once came out as one row per value: PowerShell unrolled the lone row, so its
+    # cells went down the first column instead of across the headers.
+    s = gjallarhorn.Settings(root=str(share))
+    gjallarhorn.deploy_app(s)
+    table = pd.DataFrame({"sym": ["005930.KS", "000660.KS"][:n], "side": ["buy", "sell"][:n],
+                          "size": [100, 200][:n]})
+    gjallarhorn.publish(s, gjallarhorn.payload(_alert(), _fired(table), "trigger", 1, datetime.now(timezone.utc)))
+    (pop,) = [e for e in _app(share, tmp_path / "state", "-Once") if e["event"] == "popup"]
+    assert pop["rows"] == n and pop["widths"] == [3] * n
+
+
+@pytest.mark.skipif(not POWERSHELL, reason="Windows PowerShell only")
 def test_the_trader_app_parses_and_stays_ascii():
     for name in ("gjallarhorn.ps1", "install-gjallarhorn.ps1"):
         path = gjallarhorn.APP_DIR / name

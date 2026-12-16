@@ -100,7 +100,9 @@ function ConvertTo-GjItem($a) {
                 ForEach-Object { [pscustomobject]@{ kind = [string]$_.kind; label = [string]$_.label; text = [string]$_.text } })
         audience  = @($a.audience | ForEach-Object { [string]$_ })
         columns   = @($(if ($rows) { $rows.columns } else { @() }))
-        data      = @($(if ($rows) { $rows.data } else { @() }))
+        # Not @($(if ...)): an if's output is unrolled, so a lone row came apart into one row per
+        # value, its cells down the first column.
+        data      = $(if ($rows -and $null -ne $rows.data) { , @($rows.data) } else { , @() })
         total     = $(if ($rows -and $rows.total) { [int]$rows.total } else { 0 })
         needs_ack = [bool]$a.needs_ack
         sound     = $(if ($a.sound) { [string]$a.sound } else { "horn:" + $(if (@("info", "warning", "critical") -contains [string]$a.severity) { [string]$a.severity } else { "warning" }) })
@@ -283,7 +285,8 @@ if ($DryRun) {
         try {
             foreach ($it in (Invoke-Poll)) {
                 Out-Event @{ event = "popup"; id = $it.id; severity = $it.severity; title = $it.title; summary = $it.summary;
-                    rows = $it.data.Count; total = $it.total; sound = $it.sound }
+                    rows = $it.data.Count; widths = @($it.data | ForEach-Object { @($_).Count }); total = $it.total
+                    sound = $it.sound }
             }
             $p = @(Get-Pending)
             Out-Event @{ event = "pending"; count = $p.Count; ids = @($p | ForEach-Object { $_.id }) }
