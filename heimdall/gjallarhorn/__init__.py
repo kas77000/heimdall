@@ -189,20 +189,24 @@ def _cell(v):
     return s if len(s) <= MAX_CELL else s[:MAX_CELL - 1] + "…"
 
 
-def _rows(table: Optional[pd.DataFrame]) -> dict:
+def _rows(table: Optional[pd.DataFrame], added: Iterable[int] = ()) -> dict:
     if table is None or table.empty:
         return {"columns": [], "data": [], "total": 0}
     head = table.head(MAX_ROWS)
-    return {"columns": [str(c) for c in head.columns],
-            "data": [[_cell(v) for v in row] for row in head.itertuples(index=False)],
-            "total": int(len(table))}
+    out = {"columns": [str(c) for c in head.columns],
+           "data": [[_cell(v) for v in row] for row in head.itertuples(index=False)],
+           "total": int(len(table))}
+    added = [i for i in added if i < len(head)]
+    if added:
+        out["added"] = added        # lines added since the last notification: the app colours them
+    return out
 
 
 def payload(alert, ev, kind: str, run_id: int, at: datetime, settings: Optional[Settings] = None) -> dict:
     """What a trader sees: no links to Bifrost, everything is in the file."""
     g = alert.channels.gjallarhorn
     recovery = kind == "recovery"
-    from heimdall.core.evaluate import severity_of
+    from heimdall.core.evaluate import added_rows, severity_of
     severity = "info" if recovery else severity_of(alert, ev)
     sound = (settings or Settings()).sound_for("info") if recovery else \
         (alert.sound or (settings or Settings()).sound_for(severity))
@@ -250,7 +254,7 @@ def payload(alert, ev, kind: str, run_id: int, at: datetime, settings: Optional[
         "needs_ack": not recovery,
         "fired_at": at.astimezone(timezone.utc).isoformat(timespec="seconds"),
         "expires_at": (settings or Settings()).expires(at),     # it leaves every list then, acknowledged or not
-        "rows": _rows(table),
+        "rows": _rows(table, added_rows(alert, ev, table) if kind == "trigger" else []),
     }
 
 

@@ -212,14 +212,7 @@ def measure(rearm: Rearm, df: pd.DataFrame) -> dict[str, float]:
         if df[rearm.delta_column].notna().any() and col.isna().all():
             raise ConditionError(f"re-notify on a move: column '{rearm.delta_column}' is not numeric")
     if rearm.delta_key:
-        # One column, or several separated by commas ("basket,sym"): their values make the key.
-        names = [n.strip() for n in rearm.delta_key.split(",") if n.strip()]
-        missing = [n for n in names if n not in df.columns]
-        if missing:
-            raise ConditionError(f"re-notify on a move: key column '{missing[0]}' is not in the result")
-        keys = df[names[0]].astype(str)
-        for n in names[1:]:
-            keys = keys + "|" + df[n].astype(str)
+        keys = row_keys(rearm, df)
         if rearm.delta_measure == "rows":
             out = keys.value_counts()
         else:
@@ -229,6 +222,35 @@ def measure(rearm: Rearm, df: pd.DataFrame) -> dict[str, float]:
         return {"": float(len(df))}
     v = getattr(col, _AGG[rearm.delta_agg])()
     return {} if pd.isna(v) else {"": float(v)}
+
+
+def row_keys(rearm: Rearm, df: pd.DataFrame) -> pd.Series:
+    """Each row's key: one column, or several separated by commas ("basket,sym"), joined by |."""
+    names = [n.strip() for n in rearm.delta_key.split(",") if n.strip()]
+    missing = [n for n in names if n not in df.columns]
+    if missing:
+        raise ConditionError(f"re-notify on a move: key column '{missing[0]}' is not in the result")
+    keys = df[names[0]].astype(str)
+    for n in names[1:]:
+        keys = keys + "|" + df[n].astype(str)
+    return keys
+
+
+def added_keys(rearm: Rearm, before: dict[str, float], now: dict[str, float]) -> set[str]:
+    """The keys with lines added since ``before``: new ones, and, counting rows, those with more."""
+    return {k for k, v in now.items()
+            if k not in before or (rearm.delta_measure == "rows" and v > before[k])}
+
+
+def added_rows(rearm: Rearm, keys: set[str], table: Optional[pd.DataFrame]) -> list[int]:
+    """Positions (0-based) in ``table`` of the rows whose key is in ``keys``."""
+    if not keys or table is None or table.empty or not rearm.delta_key:
+        return []
+    try:
+        hit = row_keys(rearm, table).isin(keys)
+    except ConditionError:
+        return []
+    return [i for i, h in enumerate(hit.tolist()) if h]
 
 
 def _fmt(v: float) -> str:

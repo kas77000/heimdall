@@ -48,6 +48,7 @@ class Evaluation:
     error: Optional[str] = None
     delta_value: Optional[dict] = None    # the delta measure this run, when the alert uses one
     moves: list[str] = field(default_factory=list)   # what moved enough to notify again
+    added_keys: set = field(default_factory=set)     # keys with lines added, when the alert colours them
     severity: str = "warning"             # this run's: the alert's, or from the result
     severity_why: str = ""                # what the severity rules found ("120 rows > 100")
 
@@ -108,7 +109,7 @@ def evaluate_alert(alert: Alert, res: Resources, state: AlertState, now: datetim
     triggered = met
     if alert.rearm.mode == "on_change" and met:
         triggered = digest != state.last_triggered_hash
-    delta_value, moved = None, []
+    delta_value, moved, added = None, [], set()
     rearm = alert.rearm.effective()
     if rearm.mode == "delta" and met:
         try:
@@ -120,6 +121,8 @@ def evaluate_alert(alert: Alert, res: Resources, state: AlertState, now: datetim
         if state.last_triggered and state.delta_ref is not None:
             moved = conditions.moves(rearm, state.delta_ref, delta_value)
             triggered = bool(moved)
+            if rearm.highlight_added and rearm.delta_key:
+                added = conditions.added_keys(rearm, state.delta_ref, delta_value)
     # A rise in severity while firing always notifies again, whatever the re-arm.
     escalated = (met and bool(alert.severity_rules) and state.last_triggered
                  and RANK.get(severity, 0) > RANK.get(state.severity or "", 0))
@@ -168,5 +171,10 @@ def evaluate_alert(alert: Alert, res: Resources, state: AlertState, now: datetim
     return Evaluation("triggered" if met else "ok", met, triggered, notify, message, outcomes,
                       judged_step=target, judged=df,
                       matching=conditions.matching_rows(alert.condition, df),
-                      result_hash=digest, delta_value=delta_value, moves=moved,
+                      result_hash=digest, delta_value=delta_value, moves=moved, added_keys=added,
                       severity=alert.severity if skipped else severity, severity_why=why)
+
+
+def added_rows(alert: Alert, ev: "Evaluation", table: Optional[pd.DataFrame]) -> list[int]:
+    """Positions in ``table`` of the lines added since the last notification, to colour."""
+    return conditions.added_rows(alert.rearm.effective(), ev.added_keys, table)

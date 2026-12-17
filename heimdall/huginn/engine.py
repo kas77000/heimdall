@@ -12,7 +12,7 @@ from typing import Callable, Optional
 from heimdall.config import Config
 from heimdall.core import cron, hours
 from heimdall.core.chain import Pool, StepCache, frame_to_records
-from heimdall.core.evaluate import AlertState, Evaluation, cache_day, evaluate_alert
+from heimdall.core.evaluate import AlertState, Evaluation, added_rows, cache_day, evaluate_alert
 from heimdall.core.kdb import PyKxClient
 from heimdall.core.models import Alert
 from heimdall.core.notify import Delivery, SmtpSettings, compose, compose_all_clear, mail_prefix, deliver
@@ -220,6 +220,11 @@ class Engine:
         fired = ev.triggered and (ev.notify == "trigger" or not state.last_triggered)
         duration = time.monotonic() - t0
         snapshot = frame_to_records(ev.judged, self.cfg.snapshot_rows) if ev.judged is not None else None
+        if snapshot is not None and ev.notify == "trigger" and ev.added_keys:
+            # The lines added since the last notification, for Bifrost to colour.
+            added = [i for i in added_rows(alert, ev, ev.judged) if i < len(snapshot["rows"])]
+            if added:
+                snapshot["added"], snapshot["severity"] = added, ev.severity
         run_id = self.store.record_run(
             alert=alert, started_at=started, duration=duration, source=source, status=ev.status,
             condition_met=ev.condition_met, triggered=fired,

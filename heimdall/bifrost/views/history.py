@@ -134,7 +134,11 @@ def _detail(run_id: int) -> None:
         snap = c.table(r.get("snapshot"))
         if not snap.empty:
             st.markdown("**What the condition judged**")
-            st.dataframe(snap, hide_index=True, width="stretch", height=min(38 + 35 * len(snap), 300))
+            st.dataframe(c.with_added(snap.reset_index(drop=True), r.get("snapshot")), hide_index=True,
+                         width="stretch", height=min(38 + 35 * len(snap), 300))
+            n_added = len((r.get("snapshot") or {}).get("added") or [])
+            if n_added:
+                st.caption(f"{n_added} line(s) added since the last notification are coloured.")
             total = (r.get("snapshot") or {}).get("total", 0)
             if total > len(snap):
                 st.caption(f"First {len(snap)} of {total} rows were kept.")

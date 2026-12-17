@@ -15,10 +15,12 @@ from typing import Callable, Optional
 import pandas as pd
 
 from heimdall.core import conditions, cron
-from heimdall.core.evaluate import Evaluation, severity_of
+from heimdall.core.evaluate import Evaluation, added_rows, severity_of
 from heimdall.core.models import DEFAULT_PREFIX, ROW_TRIGGERS, Alert, clean_prefix
 
 SEVERITY_COLOURS = {"critical": "#c62828", "warning": "#b26a00", "info": "#1f6fb2"}
+# The same colours, light, behind the lines added since the last notification.
+SEVERITY_TINTS = {"critical": "#fbe0e0", "warning": "#fdebd0", "info": "#dcebf8"}
 TABLE_ROWS = 20                            # rows in the body of a mail not about rows
 PREVIEW_ROWS = 50                          # rows previewed in the body when every row is attached
 MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024    # mail relays commonly refuse much bigger mails
@@ -115,6 +117,9 @@ def compose(alert: Alert, ev: Evaluation, kind: str, bifrost_url: str = "",
             limit = PREVIEW_ROWS
         else:
             limit = alert.channels.body_rows           # None = every row
+    added = set(added_rows(alert, ev, table)) if table is not None else set()
+    if added:
+        lines.append(f"{len(added)} line(s) added since the last notification are highlighted.")
     text = "\n".join(lines)
     if table is not None:
         head = table if limit is None else table.head(limit)
@@ -124,7 +129,7 @@ def compose(alert: Alert, ev: Evaluation, kind: str, bifrost_url: str = "",
     if bifrost_url:
         text += f"\n\nOpen in Bifrost: {bifrost_url}"
     return Message(subject, text, _html(alert, ev, kind, label, lines, table, limit, bifrost_url,
-                                        " in the attachment" if attachments else ""),
+                                        " in the attachment" if attachments else "", added),
                    attachments)
 
 
@@ -149,7 +154,7 @@ def _csv_attachment(alert: Alert, table: pd.DataFrame) -> tuple[Attachment, str]
 
 
 def _html(alert, ev, kind, label, lines, table: Optional[pd.DataFrame], limit: Optional[int], url,
-          where_rest: str = "") -> str:
+          where_rest: str = "", added: frozenset | set = frozenset()) -> str:
     severity = severity_of(alert, ev)
     colour = {"trigger": SEVERITY_COLOURS.get(severity, "#c62828"), "error": "#ef6c00", "recovery": "#2e7d32"}[kind]
     if kind == "trigger":
@@ -164,9 +169,10 @@ def _html(alert, ev, kind, label, lines, table: Optional[pd.DataFrame], limit: O
         head = table if limit is None else table.head(limit)
         cells = "".join(f'<th style="text-align:left;padding:4px 10px;border-bottom:1px solid #ccd">{html.escape(str(c))}</th>'
                         for c in head.columns)
-        body = "".join("<tr>" + "".join(
+        tint = SEVERITY_TINTS.get(severity, SEVERITY_TINTS["warning"])
+        body = "".join((f'<tr style="background:{tint}">' if i in added else "<tr>") + "".join(
             f'<td style="padding:4px 10px;border-bottom:1px solid #eef;font-family:Consolas,monospace">{html.escape(str(v))}</td>'
-            for v in row) + "</tr>" for row in head.itertuples(index=False))
+            for v in row) + "</tr>" for i, row in enumerate(head.itertuples(index=False)))
         parts.append(f'<table style="border-collapse:collapse;margin-top:10px">'
                      f"<thead><tr>{cells}</tr></thead><tbody>{body}</tbody></table>")
         if len(table) > len(head):

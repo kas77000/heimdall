@@ -145,6 +145,21 @@ def table(rec: Optional[dict]) -> pd.DataFrame:
     return pd.DataFrame(rec.get("rows") or [], columns=rec.get("columns") or [])
 
 
+# Bifrost's severity colours, at a quarter strength behind the lines an alert added.
+ADDED_TINTS = {"info": "rgba(90,169,230,.28)", "warning": "rgba(232,163,61,.28)",
+               "critical": "rgba(240,100,112,.28)"}
+
+
+def with_added(df: pd.DataFrame, rec: Optional[dict]):
+    """The table, with the lines added since the last notification in the severity's colour."""
+    added = set((rec or {}).get("added") or [])
+    if not added or df.empty:
+        return df
+    tint = ADDED_TINTS.get((rec or {}).get("severity") or "warning", ADDED_TINTS["warning"])
+    return df.style.apply(lambda row: [f"background-color: {tint}" if row.name in added else ""] * len(row),
+                          axis=1)
+
+
 def seed(key: str, value: Any) -> str:
     """Give a widget its starting value once, then let it own the value."""
     if key not in st.session_state:

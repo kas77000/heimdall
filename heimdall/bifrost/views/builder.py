@@ -674,6 +674,11 @@ def _delta(rearm: dict, cond: dict, cols: list[str]) -> None:
     rearm["delta_unit"] = r[2].selectbox("Unit", ["abs", "pct"],
                                          format_func={"abs": "In the column's units", "pct": "Percent"}.get,
                                          key=c.seed(K("d_unit"), rearm.get("delta_unit", "abs")))
+    rearm["highlight_added"] = st.toggle(
+        "Colour the lines added since the last notification", disabled=not rearm.get("delta_key"),
+        key=c.seed(K("d_hl"), bool(rearm.get("highlight_added", False))),
+        help="In the alert's severity colour, in Gjallarhorn, the mail and here in Bifrost. "
+             "Needs a key (Per): a line is added when its key is new or has more rows than before.")
     try:
         st.caption(f"The first firing notifies. {describe_delta(Rearm(**rearm))}; "
                    "that notification becomes the new reference. Once it clears, the next firing starts over.")

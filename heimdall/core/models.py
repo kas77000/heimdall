@@ -242,6 +242,9 @@ class Rearm(BaseModel):
     delta_amount: float = 1.0
     delta_unit: Literal["abs", "pct"] = "abs"
     delta_direction: Literal["either", "up", "down"] = "either"
+    # With a key: colour the lines added since the last notification (a new key, or more rows
+    # under one), in the alert's severity colour, in Gjallarhorn, the mail and Bifrost.
+    highlight_added: bool = False
 
     def effective(self) -> "Rearm":
         """``rows_change`` is a ``delta`` on the row count: any row more or fewer notifies."""

@@ -104,6 +104,7 @@ function ConvertTo-GjItem($a) {
         # value, its cells down the first column.
         data      = $(if ($rows -and $null -ne $rows.data) { , @($rows.data) } else { , @() })
         total     = $(if ($rows -and $rows.total) { [int]$rows.total } else { 0 })
+        added     = @($(if ($rows -and $null -ne $rows.added) { $rows.added | ForEach-Object { [int]$_ } }))
         needs_ack = [bool]$a.needs_ack
         sound     = $(if ($a.sound) { [string]$a.sound } else { "horn:" + $(if (@("info", "warning", "critical") -contains [string]$a.severity) { [string]$a.severity } else { "warning" }) })
         fired     = $fired
@@ -1023,7 +1024,7 @@ $InboxXaml = @"
         <Border x:Name="DRowsBox" Grid.Row="4" BorderBrush="#2C2E3C" BorderThickness="1" CornerRadius="6" ClipToBounds="True"
                 MinHeight="150">
           <DataGrid x:Name="DRows" AutoGenerateColumns="True" IsReadOnly="True" HeadersVisibility="Column"
-                    Background="#111219" RowBackground="#111219" AlternatingRowBackground="#14151E" Foreground="#E4E5EE"
+                    Background="#111219" AlternationCount="2" Foreground="#E4E5EE"
                     BorderThickness="0" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#23252F"
                     CanUserAddRows="False" SelectionUnit="CellOrRowHeader" ClipboardCopyMode="IncludeHeader" FontSize="13"/>
         </Border>
@@ -1142,6 +1143,28 @@ function Update-Inbox {
     Show-Detail $(if ($pick) { $Items[$pick.Tag] } else { $null })
 }
 
+# The rows' colours, alternating; lines added since the last notification behind the severity's
+# colour. In the row style, not the grid's RowBackground, which would hide the added lines' colour.
+function New-AddedRowStyle($it) {
+    $bg = [System.Windows.Controls.Control]::BackgroundProperty
+    $style = New-Object System.Windows.Style ([System.Windows.Controls.DataGridRow])
+    $style.Setters.Add((New-Object System.Windows.Setter $bg, (Brush "#111219")))
+    $alt = New-Object System.Windows.Trigger
+    $alt.Property = [System.Windows.Controls.ItemsControl]::AlternationIndexProperty
+    $alt.Value = 1
+    $alt.Setters.Add((New-Object System.Windows.Setter $bg, (Brush "#14151E")))
+    $style.Triggers.Add($alt)
+    if ($it -and @($it.added).Count -gt 0) {
+        $hex = $(if ($Sev.ContainsKey([string]$it.severity)) { $Sev[[string]$it.severity].color } else { $Sev["warning"].color })
+        $t = New-Object System.Windows.DataTrigger
+        $t.Binding = New-Object System.Windows.Data.Binding "added"
+        $t.Value = $true
+        $t.Setters.Add((New-Object System.Windows.Setter $bg, (Brush ("#4D" + $hex.TrimStart("#")))))
+        $style.Triggers.Add($t)
+    }
+    return $style
+}
+
 function New-Table($it) {
     $dt = New-Object System.Data.DataTable
     $cols = @($it.columns)
@@ -1173,6 +1196,11 @@ function New-Table($it) {
     $keep = $dt.Columns.Add("keep", [bool])
     $keep.DefaultValue = $true
     foreach ($row in $dt.Rows) { $row["keep"] = $true }
+    # Marks the lines added since the last notification, which the row style colours; never shown.
+    $added = $dt.Columns.Add("added", [bool])
+    $added.DefaultValue = $false
+    foreach ($row in $dt.Rows) { $row["added"] = $false }
+    foreach ($i in @($it.added)) { if ($i -ge 0 -and $i -lt $dt.Rows.Count) { $dt.Rows[$i]["added"] = $true } }
     return , $dt          # the comma: a DataTable returned bare would be unrolled into its rows
 }
 
@@ -1322,6 +1350,7 @@ function Show-Detail($it) {
             $script:FilterBoxes = @()          # the new headers bring their own
             $grid.Tag = @($it.columns)
             $grid.Uid = $it.id
+            $grid.RowStyle = New-AddedRowStyle $it
             $grid.ItemsSource = (New-Table $it).DefaultView
         }
         Update-TableCount $it
@@ -1604,9 +1633,10 @@ function New-Inbox {
         })
     $w.Icon = Get-WpfImage 64
     (Get-InboxControl "Logo").Source = Get-WpfImage 96
+    (Get-InboxControl "DRows").RowStyle = New-AddedRowStyle $null
     (Get-InboxControl "DRows").Add_AutoGeneratingColumn({
             param($g, $e)
-            if ($e.PropertyName -eq "keep") { $e.Cancel = $true; return }
+            if ($e.PropertyName -eq "keep" -or $e.PropertyName -eq "added") { $e.Cancel = $true; return }
             $i = [int]$e.PropertyName.Substring(1)
             $e.Column.Header = New-ColumnHeader ([string]@($g.Tag)[$i]) $i
         })
