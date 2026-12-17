@@ -432,7 +432,8 @@ def frame_to_records(df: Optional[pd.DataFrame], limit: int) -> dict:
     """A table as JSON-safe columns + rows, capped, for history and the API."""
     if df is None:
         return {"columns": [], "rows": [], "total": 0}
-    head = df.head(limit)
+    from heimdall.core.formats import readable
+    head = readable(df.head(limit))          # 2026-12-17 and 09:15:00, as people read them
     data = json.loads(head.to_json(orient="split", date_format="iso", default_handler=str))
     return {"columns": [str(c) for c in data["columns"]], "rows": data["data"], "total": len(df)}
 

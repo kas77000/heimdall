@@ -38,7 +38,7 @@ from typing import Iterable, Optional
 
 import pandas as pd
 
-from heimdall.core.formats import by_column, format_value
+from heimdall.core.formats import by_column, format_value, readable
 
 from heimdall.core import conditions
 from heimdall.core.models import SEVERITIES, SOUND_FILE_RE, check_sound
@@ -194,7 +194,7 @@ def _cell(v):
 def _rows(table: Optional[pd.DataFrame], added: Iterable[int] = (), formats: Iterable = ()) -> dict:
     if table is None or table.empty:
         return {"columns": [], "data": [], "total": 0}
-    head = table.head(MAX_ROWS)
+    head = readable(table.head(MAX_ROWS))           # 2026-12-17, 09:15:00 rather than timestamps
     out = {"columns": [str(c) for c in head.columns],
            "data": [[_cell(v) for v in row] for row in head.itertuples(index=False)],
            "total": int(len(table))}

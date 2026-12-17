@@ -60,3 +60,31 @@ def test_bifrost_shows_the_formats():
     html = with_added(DF, {"formats": [f.model_dump() for f in FORMATS]}).to_html()
     assert "335,012" in html and "4.00%" in html
     assert with_added(DF, {}) is DF
+
+
+# -- dates and times as people read them -----------------------------------------------
+
+from heimdall.core.chain import frame_to_records
+from heimdall.core.formats import readable
+
+WHEN = pd.DataFrame({"date": pd.to_datetime(["2026-12-17", "2026-12-18"]),
+                     "time": pd.to_timedelta(["09:15:00.123", "14:00:00"]),
+                     "at": pd.to_datetime(["2026-12-17 09:15:00.5", None]), "n": [1, 2]})
+
+
+def test_a_q_date_is_yyyy_mm_dd_and_a_q_time_hh_mm_ss():
+    out = readable(WHEN)
+    assert out["date"].tolist() == ["2026-12-17", "2026-12-18"]          # no 00:00:00
+    assert out["time"].tolist() == ["09:15:00.123", "14:00:00"]          # no "0 days"
+    assert out["at"].tolist() == ["2026-12-17 09:15:00.500", ""]         # a real timestamp keeps its time
+    assert out["n"].tolist() == [1, 2] and WHEN["date"].dtype.kind == "M"
+
+
+def test_dates_and_times_reach_gjallarhorn_the_mail_and_bifrost_readable():
+    ev = Evaluation("triggered", True, True, "trigger", "fired", judged_step="orders", judged=WHEN)
+    rows = gjallarhorn.payload(_alert([]), ev, "trigger", 1, NOW)["rows"]
+    assert rows["data"][0][:2] == ["2026-12-17", "09:15:00.123"]
+    msg = compose(_alert([]), ev, "trigger")
+    assert "2026-12-17" in msg.html and "00:00:00" not in msg.html and "0 days" not in msg.text
+    rec = frame_to_records(WHEN, 10)
+    assert rec["rows"][0][:2] == ["2026-12-17", "09:15:00.123"]

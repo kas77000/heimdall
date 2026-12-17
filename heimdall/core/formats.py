@@ -52,3 +52,46 @@ def formatted(df: Optional[pd.DataFrame], formats: Iterable[ColumnFormat]) -> Op
         if f is not None:
             out[c] = [format_value(v, f) for v in out[c].tolist()]
     return out
+
+
+def _hms(td) -> str:
+    """A q time or timespan as HH:MM:SS, with milliseconds when it has them."""
+    if pd.isna(td):
+        return ""
+    ms = int(round(td.total_seconds() * 1000))
+    sign, ms = ("-", -ms) if ms < 0 else ("", ms)
+    h, rest = divmod(ms, 3_600_000)
+    m, rest = divmod(rest, 60_000)
+    s, ms = divmod(rest, 1000)
+    return f"{sign}{h:02d}:{m:02d}:{s:02d}" + (f".{ms:03d}" if ms else "")
+
+
+def _stamp(ts, dates_only: bool) -> str:
+    if pd.isna(ts):
+        return ""
+    if dates_only:
+        return ts.strftime("%Y-%m-%d")
+    out = ts.strftime("%Y-%m-%d %H:%M:%S")
+    return out + (f".{ts.microsecond // 1000:03d}" if ts.microsecond else "")
+
+
+def readable(df: Optional[pd.DataFrame]) -> Optional[pd.DataFrame]:
+    """Dates and times as people write them: a q date as 2026-12-17 (not 2026-12-17 00:00:00),
+    a q time as 09:15:00.123 (not 0 days 09:15:00.123000). Other columns are left alone."""
+    if df is None or df.empty:
+        return df
+    out = None
+    for c in df.columns:
+        col = df[c]
+        if pd.api.types.is_datetime64_any_dtype(col):
+            v = col.dropna()
+            dates_only = bool((v == v.dt.normalize()).all()) if len(v) else True
+            text = [_stamp(x, dates_only) for x in col.tolist()]
+        elif pd.api.types.is_timedelta64_dtype(col):
+            text = [_hms(x) for x in col.tolist()]
+        else:
+            continue
+        if out is None:
+            out = df.copy()
+        out[c] = text
+    return df if out is None else out

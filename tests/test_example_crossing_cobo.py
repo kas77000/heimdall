@@ -16,7 +16,7 @@ NOW = datetime(2026, 12, 17, 3, 0, tzinfo=timezone.utc)          # 11:00 in Hong
 
 # What the Crossing query returns: the order lines, each big enough, of a buy and a sell of one
 # stock from different clients.
-CROSS = pd.DataFrame({"date": ["2026-12-17"] * 2, "basket": ["CLIENT_C", "CLIENT_D"],
+CROSS = pd.DataFrame({"date": ["2026-12-17"] * 2, "time": ["09:15:00", "09:20:00"], "basket": ["CLIENT_C", "CLIENT_D"],
                       "sym": ["7203.T"] * 2, "side": ["buy", "sell"], "size": [20000, 10000],
                       "usd": [335000.0, 167500.0], "pct_adv": [4.0, 2.0], "algo": ["VWAP", "POV"]})
 
@@ -115,7 +115,7 @@ def test_crossing_is_exactly_the_rule_asked_for():
     out = run_steps(_alert("Crossing Opportunities"), Res(CROSS), cache=StepCache(), day="d")
     assert out[-1].error is None and len(out[-1].df) == 2
     # Only the columns asked for, in that order.
-    assert "select date,basket,sym,side,size,usd,pct_adv,algo from r" in q
+    assert "select date,time,basket,sym,side,size,usd,pct_adv,algo from r" in q
 
 
 def _run(name, df, state):

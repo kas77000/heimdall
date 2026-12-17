@@ -16,7 +16,7 @@ import pandas as pd
 
 from heimdall.core import conditions, cron
 from heimdall.core.evaluate import Evaluation, added_rows, severity_of
-from heimdall.core.formats import formatted
+from heimdall.core.formats import formatted, readable
 from heimdall.core.models import DEFAULT_PREFIX, ROW_TRIGGERS, Alert, clean_prefix
 
 SEVERITY_COLOURS = {"critical": "#c62828", "warning": "#b26a00", "info": "#1f6fb2"}
@@ -122,7 +122,7 @@ def compose(alert: Alert, ev: Evaluation, kind: str, bifrost_url: str = "",
     if added:
         lines.append(f"{len(added)} line(s) added since the last notification are highlighted.")
     text = "\n".join(lines)
-    shown = formatted(table, alert.formats)       # how numbers look; the attachment keeps them raw
+    shown = formatted(readable(table), alert.formats)   # how values look; the attachment keeps them raw
     if shown is not None:
         head = shown if limit is None else shown.head(limit)
         text += "\n\n" + head.to_string(index=False)

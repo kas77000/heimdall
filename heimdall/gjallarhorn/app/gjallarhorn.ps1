@@ -1185,9 +1185,18 @@ function New-Table($it) {
         $type = if ($isNum -and $any) { [double] } else { [string] }
         [void]$dt.Columns.Add("c$i", $type)        # safe names; the real ones go in the headers
     }
-    foreach ($r in $it.data) {
+    # The lines added since the last notification first, then the others, each in their order.
+    $n = @($it.data).Count
+    $isAdded = @{}
+    foreach ($i in @($it.added)) { if ($i -ge 0 -and $i -lt $n) { $isAdded[[int]$i] = $true } }
+    $order = @()
+    if ($n -gt 0) {
+        $order = @(0..($n - 1) | Where-Object { $isAdded.ContainsKey($_) }) +
+                 @(0..($n - 1) | Where-Object { -not $isAdded.ContainsKey($_) })
+    }
+    foreach ($k in $order) {
         $row = $dt.NewRow()
-        $vals = @($r)
+        $vals = @($it.data[$k])
         for ($i = 0; $i -lt $cols.Count; $i++) {
             $v = $vals[$i]
             if ($null -eq $v) { $row[$i] = [DBNull]::Value }
@@ -1203,15 +1212,17 @@ function New-Table($it) {
     # Marks the lines added since the last notification, which the row style colours; never shown.
     $added = $dt.Columns.Add("added", [bool])
     $added.DefaultValue = $false
-    foreach ($row in $dt.Rows) { $row["added"] = $false }
-    foreach ($i in @($it.added)) { if ($i -ge 0 -and $i -lt $dt.Rows.Count) { $dt.Rows[$i]["added"] = $true } }
+    for ($p = 0; $p -lt $order.Count; $p++) { $dt.Rows[$p]["added"] = $isAdded.ContainsKey($order[$p]) }
     # A formatted column's text, shown in place of its number (which still sorts and filters).
     if ($it.text) {
         foreach ($i in @($it.text.Keys)) {
             if ($i -lt 0 -or $i -ge $cols.Count) { continue }
             [void]$dt.Columns.Add("t$i", [string])
             $t = @($it.text[$i])
-            for ($r = 0; $r -lt $dt.Rows.Count; $r++) { $dt.Rows[$r]["t$i"] = $(if ($r -lt $t.Count) { [string]$t[$r] } else { "" }) }
+            for ($p = 0; $p -lt $order.Count; $p++) {
+                $k = $order[$p]
+                $dt.Rows[$p]["t$i"] = $(if ($k -lt $t.Count) { [string]$t[$k] } else { "" })
+            }
         }
     }
     return , $dt          # the comma: a DataTable returned bare would be unrolled into its rows
