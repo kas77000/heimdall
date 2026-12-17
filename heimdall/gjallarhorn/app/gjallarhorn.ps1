@@ -105,6 +105,10 @@ function ConvertTo-GjItem($a) {
         data      = $(if ($rows -and $null -ne $rows.data) { , @($rows.data) } else { , @() })
         total     = $(if ($rows -and $rows.total) { [int]$rows.total } else { 0 })
         added     = @($(if ($rows -and $null -ne $rows.added) { $rows.added | ForEach-Object { [int]$_ } }))
+        # Formatted columns: their text by column position, shown instead of the number.
+        text      = $(if ($rows -and $null -ne $rows.text) {
+                $h = @{}; foreach ($p in $rows.text.PSObject.Properties) { $h[[int]$p.Name] = @($p.Value) }; $h
+            } else { @{} })
         needs_ack = [bool]$a.needs_ack
         sound     = $(if ($a.sound) { [string]$a.sound } else { "horn:" + $(if (@("info", "warning", "critical") -contains [string]$a.severity) { [string]$a.severity } else { "warning" }) })
         fired     = $fired
@@ -1201,6 +1205,15 @@ function New-Table($it) {
     $added.DefaultValue = $false
     foreach ($row in $dt.Rows) { $row["added"] = $false }
     foreach ($i in @($it.added)) { if ($i -ge 0 -and $i -lt $dt.Rows.Count) { $dt.Rows[$i]["added"] = $true } }
+    # A formatted column's text, shown in place of its number (which still sorts and filters).
+    if ($it.text) {
+        foreach ($i in @($it.text.Keys)) {
+            if ($i -lt 0 -or $i -ge $cols.Count) { continue }
+            [void]$dt.Columns.Add("t$i", [string])
+            $t = @($it.text[$i])
+            for ($r = 0; $r -lt $dt.Rows.Count; $r++) { $dt.Rows[$r]["t$i"] = $(if ($r -lt $t.Count) { [string]$t[$r] } else { "" }) }
+        }
+    }
     return , $dt          # the comma: a DataTable returned bare would be unrolled into its rows
 }
 
@@ -1636,8 +1649,13 @@ function New-Inbox {
     (Get-InboxControl "DRows").RowStyle = New-AddedRowStyle $null
     (Get-InboxControl "DRows").Add_AutoGeneratingColumn({
             param($g, $e)
-            if ($e.PropertyName -eq "keep" -or $e.PropertyName -eq "added") { $e.Cancel = $true; return }
+            if ($e.PropertyName -eq "keep" -or $e.PropertyName -eq "added" -or $e.PropertyName -like "t*") { $e.Cancel = $true; return }
             $i = [int]$e.PropertyName.Substring(1)
+            $src = $g.ItemsSource
+            if ($src -and $src.Table.Columns.Contains("t$i")) {
+                $e.Column.Binding = New-Object System.Windows.Data.Binding "t$i"     # shows the formatted text
+                $e.Column.SortMemberPath = "c$i"                                     # sorts on the number
+            }
             $e.Column.Header = New-ColumnHeader ([string]@($g.Tag)[$i]) $i
         })
     (Get-InboxControl "Prev").Add_Click({ Move-Selection -1 })

@@ -225,6 +225,8 @@ class Engine:
             added = [i for i in added_rows(alert, ev, ev.judged) if i < len(snapshot["rows"])]
             if added:
                 snapshot["added"], snapshot["severity"] = added, ev.severity
+        if snapshot is not None and alert.formats:
+            snapshot["formats"] = [f.model_dump() for f in alert.formats]   # for Bifrost to show them
         run_id = self.store.record_run(
             alert=alert, started_at=started, duration=duration, source=source, status=ev.status,
             condition_met=ev.condition_met, triggered=fired,

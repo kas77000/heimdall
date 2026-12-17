@@ -206,6 +206,27 @@ class Condition(BaseModel):
     agg: Literal["min", "max", "avg", "sum", "count"] = "max"
 
 
+class ColumnFormat(BaseModel):
+    """How one result column's numbers look in Gjallarhorn, the mail and Bifrost.
+
+    Display only: sorting, filters, conditions and CSV attachments keep the number.
+    """
+    column: str
+    decimals: Optional[int] = Field(default=None, ge=0, le=10)   # None = as they come
+    thousands: bool = False          # 335012.49 -> 335,012.49
+    percent: bool = False            # a % after the value; the value is not multiplied
+    prefix: str = ""
+    suffix: str = ""
+
+    @field_validator("column")
+    @classmethod
+    def _column(cls, v: str) -> str:
+        v = (v or "").strip()
+        if not v:
+            raise ValueError("a format needs a column")
+        return v
+
+
 class SeverityRule(BaseModel):
     """One line of "severity from the result": when the measure compares, this severity.
 
@@ -419,6 +440,7 @@ class Alert(BaseModel):
     condition: Condition = Field(default_factory=Condition)
     rearm: Rearm = Field(default_factory=Rearm)
     channels: Channels = Field(default_factory=Channels)
+    formats: list[ColumnFormat] = Field(default_factory=list)   # display formats per result column
 
     @field_validator("name")
     @classmethod

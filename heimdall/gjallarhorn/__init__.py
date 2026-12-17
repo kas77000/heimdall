@@ -38,6 +38,8 @@ from typing import Iterable, Optional
 
 import pandas as pd
 
+from heimdall.core.formats import by_column, format_value
+
 from heimdall.core import conditions
 from heimdall.core.models import SEVERITIES, SOUND_FILE_RE, check_sound
 
@@ -189,7 +191,7 @@ def _cell(v):
     return s if len(s) <= MAX_CELL else s[:MAX_CELL - 1] + "…"
 
 
-def _rows(table: Optional[pd.DataFrame], added: Iterable[int] = ()) -> dict:
+def _rows(table: Optional[pd.DataFrame], added: Iterable[int] = (), formats: Iterable = ()) -> dict:
     if table is None or table.empty:
         return {"columns": [], "data": [], "total": 0}
     head = table.head(MAX_ROWS)
@@ -199,6 +201,12 @@ def _rows(table: Optional[pd.DataFrame], added: Iterable[int] = ()) -> dict:
     added = [i for i in added if i < len(head)]
     if added:
         out["added"] = added        # lines added since the last notification: the app colours them
+    fmt = by_column(formats, head.columns)
+    if fmt:
+        # Formatted columns as text, by column position; the app shows the text and keeps
+        # the number in "data" for sorting and filters.
+        out["text"] = {str(i): [format_value(v, fmt[str(c)]) for v in head[c].tolist()]
+                       for i, c in enumerate(head.columns) if str(c) in fmt}
     return out
 
 
@@ -254,7 +262,7 @@ def payload(alert, ev, kind: str, run_id: int, at: datetime, settings: Optional[
         "needs_ack": not recovery,
         "fired_at": at.astimezone(timezone.utc).isoformat(timespec="seconds"),
         "expires_at": (settings or Settings()).expires(at),     # it leaves every list then, acknowledged or not
-        "rows": _rows(table, added_rows(alert, ev, table) if kind == "trigger" else []),
+        "rows": _rows(table, added_rows(alert, ev, table) if kind == "trigger" else [], alert.formats),
     }
 
 

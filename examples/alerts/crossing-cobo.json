@@ -58,6 +58,24 @@
       "tags": [
         "crossing",
         "info"
+      ],
+      "formats": [
+        {
+          "column": "usd",
+          "decimals": 0,
+          "thousands": true,
+          "percent": false,
+          "prefix": "",
+          "suffix": ""
+        },
+        {
+          "column": "pct_adv",
+          "decimals": 2,
+          "thousands": false,
+          "percent": true,
+          "prefix": "",
+          "suffix": ""
+        }
       ]
     },
     {

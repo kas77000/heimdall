@@ -151,13 +151,23 @@ ADDED_TINTS = {"info": "rgba(90,169,230,.28)", "warning": "rgba(232,163,61,.28)"
 
 
 def with_added(df: pd.DataFrame, rec: Optional[dict]):
-    """The table, with the lines added since the last notification in the severity's colour."""
-    added = set((rec or {}).get("added") or [])
-    if not added or df.empty:
+    """The table as the alert shows it: its column formats, and the lines added since the
+    last notification in the severity's colour. The numbers stay numbers, so it sorts right."""
+    from heimdall.core.formats import by_column, format_value
+    from heimdall.core.models import ColumnFormat
+    rec = rec or {}
+    added = set(rec.get("added") or [])
+    fmt = by_column([ColumnFormat(**f) for f in rec.get("formats") or []], df.columns)
+    if (not added and not fmt) or df.empty:
         return df
-    tint = ADDED_TINTS.get((rec or {}).get("severity") or "warning", ADDED_TINTS["warning"])
-    return df.style.apply(lambda row: [f"background-color: {tint}" if row.name in added else ""] * len(row),
-                          axis=1)
+    styler = df.style
+    if added:
+        tint = ADDED_TINTS.get(rec.get("severity") or "warning", ADDED_TINTS["warning"])
+        styler = styler.apply(lambda row: [f"background-color: {tint}" if row.name in added else ""] * len(row),
+                              axis=1)
+    for col, f in fmt.items():
+        styler = styler.format(lambda v, f=f: format_value(v, f), subset=[col])
+    return styler
 
 
 def seed(key: str, value: Any) -> str:

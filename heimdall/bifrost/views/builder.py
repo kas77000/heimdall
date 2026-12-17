@@ -700,6 +700,40 @@ def _lines(text: str) -> list[str]:
     return [p.strip() for p in text.replace(",", "\n").replace(";", "\n").splitlines() if p.strip()]
 
 
+def _formats(d: dict) -> None:
+    """How the result's numbers look in Gjallarhorn, the mail and Bifrost."""
+    st.markdown("#### Number formats")
+    rows = pd.DataFrame(d.get("formats") or [], columns=["column", "decimals", "thousands", "percent",
+                                                          "prefix", "suffix"])
+    rows["thousands"] = rows["thousands"].fillna(False).astype(bool)
+    rows["percent"] = rows["percent"].fillna(False).astype(bool)
+    rows["decimals"] = pd.to_numeric(rows["decimals"], errors="coerce").astype("Int64")
+    edited = st.data_editor(
+        rows, num_rows="dynamic", hide_index=True, width="stretch", key=K("formats"),
+        column_config={
+            "column": st.column_config.TextColumn("Column", required=True, help="A column of the result"),
+            "decimals": st.column_config.NumberColumn("Decimals", min_value=0, max_value=10, step=1,
+                                                      help="Digits after the dot; empty = as they come"),
+            "thousands": st.column_config.CheckboxColumn("1,000", help="Thousands separator"),
+            "percent": st.column_config.CheckboxColumn("%", help="A % after the value (not multiplied by 100)"),
+            "prefix": st.column_config.TextColumn("Before", help="e.g. $"),
+            "suffix": st.column_config.TextColumn("After", help="e.g.  USD"),
+        })
+    out = []
+    for r in edited.to_dict("records"):
+        col = str(r.get("column") or "").strip()
+        if not col:
+            continue
+        dec = r.get("decimals")
+        out.append({"column": col, "decimals": None if dec is None or pd.isna(dec) else int(dec),
+                    "thousands": bool(r.get("thousands")), "percent": bool(r.get("percent")),
+                    "prefix": "" if pd.isna(r.get("prefix")) or r.get("prefix") is None else str(r["prefix"]),
+                    "suffix": "" if pd.isna(r.get("suffix")) or r.get("suffix") is None else str(r["suffix"])})
+    d["formats"] = out
+    st.caption("Only how the numbers look in Gjallarhorn, the mail and Bifrost; sorting, filters, "
+               "the condition and CSV attachments keep the numbers.")
+
+
 def _notify(d: dict) -> None:
     ch = d["channels"]
     _severity(d)
@@ -728,6 +762,7 @@ def _notify(d: dict) -> None:
     ch["notify_on_recovery"] = h.toggle("Tell me when it clears", key=c.seed(K("n_rec"), ch.get("notify_on_recovery", False)))
     _all_clear(d, ch)
     _pop_ups(d, ch)
+    _formats(d)
     if not ch["email_to"] and not ch["gjallarhorn"]["enabled"]:
         st.caption("No one will be told. Firings still show in Overview and History.")
     elif not ch["email_to"]:
