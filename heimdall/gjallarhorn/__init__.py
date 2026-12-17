@@ -232,9 +232,7 @@ def payload(alert, ev, kind: str, run_id: int, at: datetime, settings: Optional[
         if alert.severity_rules and getattr(ev, "severity_why", ""):
             details.append({"kind": "severity", "label": f"Why {severity}", "text": ev.severity_why[:1].upper()
                             + ev.severity_why[1:] + "."})
-        if ev.moves:
-            details.append({"kind": "again", "label": "Firing again because",
-                            "text": "; ".join(m[:1].upper() + m[1:] for m in ev.moves) + "."})
+        # No "Firing again because" section: the lines added are coloured, at the top of the table.
         table = ev.matching if ev.matching is not None and not ev.matching.empty else ev.judged
     lines = [d["text"] if d["kind"] in ("about", "cleared") else
              ("Triggers when " + d["text"] if d["kind"] == "rule" else

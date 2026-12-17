@@ -101,3 +101,11 @@ def test_bifrost_colours_the_added_lines():
     html = styled.to_html()
     assert ADDED_TINTS["warning"] in html
     assert with_added(df, {"rows": []}) is df                  # nothing added: the plain table
+
+
+def test_the_pop_up_has_no_firing_again_section():
+    a, ev = _second()
+    assert ev.moves                                            # it did fire again
+    data = gjallarhorn.payload(a, ev, "trigger", 9, NOW)
+    assert all(d["kind"] != "again" for d in data["details"])
+    assert not any("again" in line.lower() for line in data["lines"])
