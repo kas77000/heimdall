@@ -22,11 +22,8 @@ CROSS = pd.DataFrame({"date": ["2026-12-17"] * 2, "id_server": [1, 1], "id_targe
                       "usd": [335000.0, 167500.0], "pct_adv": [4.0, 2.0]})
 
 
-# What the COBO query returns: the order lines of each client with a buy and a sell on one stock.
-COBO = pd.DataFrame({"date": ["2026-12-17"] * 3, "id_server": [1] * 3, "id_target": [11, 12, 13],
-                     "basket": ["CLIENT_A"] * 3, "trader": ["jdoe", "jdoe", "asmith"],
-                     "sym": ["005930.KS"] * 3, "side": ["buy", "sell", "sell"], "sidesign": [1, -1, -1],
-                     "size": [5000, 2000, 1000]})
+# What the COBO query returns: one line per client and stock with a buy and a sell.
+COBO = pd.DataFrame({"basket": ["CLIENT_A"], "sym": ["005930.KS"]})
 
 
 class Res:
@@ -142,24 +139,23 @@ def test_crossing_notifies_only_when_a_new_order_line_appears():
 
 def test_cobo_is_exactly_the_rule_asked_for():
     # Live orders: same client (basket), same stock, a buy and a sell.
-    # The lines themselves are shown, not a summary.
+    # One line per client and stock: basket and sym only.
     q = _q("COBO")
     assert "state=`activated, size>0^make" in q and "remaining" not in q
     assert "nb:sum sidesign>0, ns:sum sidesign<0 by basket,sym from t) where nb>0, ns>0" in q
-    assert "select from t where ([]basket;sym) in key k" in q
+    assert "`basket`sym xasc select basket,sym from k" in q
     out = run_steps(_alert("COBO"), Res(COBO), cache=StepCache(), day="d")
-    assert out[-1].error is None and len(out[-1].df) == 3
+    assert out[-1].error is None and len(out[-1].df) == 1
 
 
 def test_cobo_notifies_new_client_and_stock_only():
     state = AlertState()
     assert _run("COBO", COBO, state).notify == "trigger"
     assert _run("COBO", COBO, state).notify is None                            # same situation: quiet
-    one_more = pd.concat([COBO, COBO.iloc[[1]].assign(id_target=[14])])
-    assert _run("COBO", one_more, state).notify is None                        # another order, same pair: quiet
-    other = COBO.assign(basket=["CLIENT_B"] * 3, sym=["7203.T"] * 3)
-    ev = _run("COBO", pd.concat([one_more, other]), state)
-    assert ev.notify == "trigger" and len(ev.judged) == 7                      # a new pair: every line shown
+    other = pd.DataFrame({"basket": ["CLIENT_B"], "sym": ["7203.T"]})
+    ev = _run("COBO", pd.concat([COBO, other]), state)
+    assert ev.notify == "trigger" and len(ev.judged) == 2                      # a new pair: every line shown
+    assert _run("COBO", pd.concat([COBO, other]), state).notify is None        # same pairs: quiet
     assert _run("COBO", COBO.iloc[0:0], state).notify is None and not state.last_triggered   # cleared
     assert _run("COBO", COBO, state).notify == "trigger"                       # back after clearing: new again
 

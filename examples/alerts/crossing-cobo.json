@@ -62,7 +62,7 @@
     },
     {
       "name": "COBO",
-      "description": "A client (basket) with a buy and a sell on the same stock (sym), among live orders (today's orders whose last state is activated, with quantity left: size > make; short sells excluded): the order lines are shown. Checked every minute, 08:00-18:00 Hong Kong time, Monday to Friday; it notifies only when a new client and stock appear.",
+      "description": "A client (basket) with a buy and a sell on the same stock (sym), among live orders (today's orders whose last state is activated, with quantity left: size > make; short sells excluded): one line per client and stock is shown. Checked every minute, 08:00-18:00 Hong Kong time, Monday to Friday; it notifies only when a new client and stock appear.",
       "group": "Crossing",
       "severity": "warning",
       "enabled": false,
@@ -91,7 +91,7 @@
           "name": "cobo",
           "connection": "OMS RT",
           "mode": "raw",
-          "raw_q": "{[d]\n  t:select date,id_server,id_target,basket,trader,sym,side,sidesign,size\n    from target\n    where date=d, side<>`sellshort;\n  ids:exec distinct id_target from t;\n  s:select state:last state, make:last make\n    by date,id_server,id_target\n    from target_state\n    where date=d, id_target in ids;\n  t:select from (t lj s) where state=`activated, size>0^make;\n  t:delete state, make from t;\n  k:select from (select nb:sum sidesign>0, ns:sum sidesign<0 by basket,sym from t) where nb>0, ns>0;\n  r:select from t where ([]basket;sym) in key k;\n  `basket`sym`side xasc r\n }[.z.D]",
+          "raw_q": "{[d]\n  t:select date,id_server,id_target,basket,trader,sym,side,sidesign,size\n    from target\n    where date=d, side<>`sellshort;\n  ids:exec distinct id_target from t;\n  s:select state:last state, make:last make\n    by date,id_server,id_target\n    from target_state\n    where date=d, id_target in ids;\n  t:select from (t lj s) where state=`activated, size>0^make;\n  k:select from (select nb:sum sidesign>0, ns:sum sidesign<0 by basket,sym from t) where nb>0, ns>0;\n  `basket`sym xasc select basket,sym from k\n }[.z.D]",
           "note": "Today's orders of a client (basket) with a buy and a sell on the same stock: those lines"
         }
       ],
@@ -101,9 +101,9 @@
       },
       "rearm": {
         "mode": "delta",
-        "delta_measure": "value",
-        "delta_column": "sidesign",
-        "delta_agg": "max",
+        "delta_measure": "rows",
+        "delta_column": "",
+        "delta_agg": "sum",
         "delta_key": "basket,sym",
         "delta_amount": 1.0,
         "delta_unit": "abs",
