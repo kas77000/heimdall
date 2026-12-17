@@ -4,11 +4,11 @@
   "alerts": [
     {
       "name": "Crossing Opportunities",
-      "description": "For information: among live orders (today's orders whose last state is activated, with quantity left: size > make; short sells excluded), a buy order and a sell order of the same stock (sym), from different clients (basket), each more than 1% of ADV or at least USD 300K. USD = size x previous close (target_stock adjclose) x fxlast; % ADV = size / target_stock adv. The order lines are shown. Checked every minute, 08:00-18:00 Hong Kong time, Monday to Friday; it notifies only when a new order line appears.",
+      "description": "For information: among live orders (today's orders whose last state is activated, with quantity left: size > make; short sells excluded), a buy order and a sell order of the same stock (sym), from different clients (basket), each more than 1% of ADV or at least USD 100K. USD = size x previous close (target_stock adjclose) x fxlast; % ADV = size / target_stock adv. The order lines are shown. Checked every 5 minutes, 08:00-18:00 Hong Kong time, Monday to Friday; it notifies only when a line is added (a new client, stock and side, or one more order line under one).",
       "group": "Crossing",
       "severity": "info",
       "enabled": false,
-      "interval_secs": 60,
+      "interval_secs": 300,
       "once_a_day": false,
       "active_hours": {
         "enabled": true,
@@ -33,7 +33,7 @@
           "name": "orders",
           "connection": "OMS RT",
           "mode": "raw",
-          "raw_q": "{[d]\n  t:select date,id_server,id_target,basket,trader,sym,side,sidesign,size\n    from target\n    where date=d, side<>`sellshort;\n  ids:exec distinct id_target from t;\n  s:select state:last state, make:last make\n    by date,id_server,id_target\n    from target_state\n    where date=d, id_target in ids;\n  t:select from (t lj s) where state=`activated, size>0^make;\n  t:delete state, make from t;\n  x:select date,id_server,id_target,adv,adjclose,fxlast\n    from target_stock\n    where date=d, id_target in t`id_target;\n  t:t lj `date`id_server`id_target xkey x;\n  t:update usd:size*adjclose*fxlast, pct_adv:?[adv>0;100*size%adv;0n] from t;\n  t:select from t where (pct_adv>1) or usd>=300000;\n  bo:select sym, buy_srv:id_server, buy_tgt:id_target, buy_cli:basket from t where sidesign>0;\n  so:select sym, sell_srv:id_server, sell_tgt:id_target, sell_cli:basket from t where sidesign<0;\n  p:select from ej[`sym;bo;so] where buy_cli<>sell_cli;\n  f:(select id_server:buy_srv, id_target:buy_tgt from p),select id_server:sell_srv, id_target:sell_tgt from p;\n  f:`id_server`id_target xkey update hit:1b from distinct f;\n  r:delete hit from select from (t lj f) where hit;\n  `sym`side`basket xasc select date,id_server,id_target,basket,trader,sym,side,size,usd,pct_adv\n    from r\n }[.z.D]",
+          "raw_q": "{[d]\n  t:select date,id_server,id_target,basket,trader,sym,side,sidesign,size,algo\n    from target\n    where date=d, side<>`sellshort;\n  ids:exec distinct id_target from t;\n  s:select state:last state, make:last make\n    by date,id_server,id_target\n    from target_state\n    where date=d, id_target in ids;\n  t:select from (t lj s) where state=`activated, size>0^make;\n  t:delete state, make from t;\n  x:select date,id_server,id_target,adv,adjclose,fxlast\n    from target_stock\n    where date=d, id_target in t`id_target;\n  t:t lj `date`id_server`id_target xkey x;\n  t:update usd:size*adjclose*fxlast, pct_adv:?[adv>0;100*size%adv;0n] from t;\n  t:select from t where (pct_adv>1) or usd>=100000;\n  bo:select sym, buy_srv:id_server, buy_tgt:id_target, buy_cli:basket from t where sidesign>0;\n  so:select sym, sell_srv:id_server, sell_tgt:id_target, sell_cli:basket from t where sidesign<0;\n  p:select from ej[`sym;bo;so] where buy_cli<>sell_cli;\n  f:(select id_server:buy_srv, id_target:buy_tgt from p),select id_server:sell_srv, id_target:sell_tgt from p;\n  f:`id_server`id_target xkey update hit:1b from distinct f;\n  r:delete hit from select from (t lj f) where hit;\n  `sym`side`basket xasc select date,basket,sym,side,size,usd,pct_adv,algo\n    from r\n }[.z.D]",
           "note": "Today's orders more than 1% of ADV or at least USD 300K (size x previous close x fxlast); kept when a buy and a sell of the same sym, both that big, are from different clients"
         }
       ],
@@ -44,7 +44,7 @@
       "rearm": {
         "mode": "delta",
         "delta_measure": "rows",
-        "delta_key": "id_server,id_target",
+        "delta_key": "basket,sym,side",
         "delta_amount": 1.0,
         "delta_unit": "abs",
         "delta_direction": "up"
@@ -62,11 +62,11 @@
     },
     {
       "name": "COBO",
-      "description": "A client (basket) with a buy and a sell on the same stock (sym), among live orders (today's orders whose last state is activated, with quantity left: size > make; short sells excluded): one line per client and stock is shown. Checked every minute, 08:00-18:00 Hong Kong time, Monday to Friday; it notifies only when a new client and stock appear.",
+      "description": "A client (basket) with a buy and a sell on the same stock (sym), among live orders (today's orders whose last state is activated, with quantity left: size > make; short sells excluded): one line per client and stock is shown. Checked every 5 minutes, 08:00-18:00 Hong Kong time, Monday to Friday; it notifies only when a new client and stock appear.",
       "group": "Crossing",
       "severity": "warning",
       "enabled": false,
-      "interval_secs": 60,
+      "interval_secs": 300,
       "once_a_day": false,
       "active_hours": {
         "enabled": true,
