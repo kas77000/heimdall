@@ -393,3 +393,30 @@ def test_builder_hides_the_rows_choice_for_triggers_not_about_rows(wired, store)
     at.segmented_control[0].set_value("Notify").run()
     assert not at.exception, at.exception
     assert not [r for r in at.radio if r.label == "Rows in the mail"]
+
+
+def test_number_formats_table_keeps_its_starting_rows_while_edited(wired, store, monkeypatch):
+    """Other starting rows make it another table to Streamlit, which drops the next edit."""
+    import streamlit as st
+    real, given = st.data_editor, []
+
+    def edited(data, **kw):
+        given.append(data.copy())
+        out = real(data, **kw).copy()
+        out.loc[len(out)] = ["size", 0, True, False, None, None]
+        return out
+
+    monkeypatch.setattr(st, "data_editor", edited)
+    alert, at = _open_builder(store, "Market-data feed")
+    at.segmented_control[0].set_value("Notify").run()
+    at.run()
+    assert not at.exception
+    assert len(given) >= 2 and all(g.equals(given[0]) for g in given)
+    # leaving the section and coming back starts from what was saved in the draft
+    at.segmented_control[0].set_value("Trigger").run()
+    at.segmented_control[0].set_value("Notify").run()
+    assert list(given[-1]["column"]) == ["size"]
+    monkeypatch.setattr(st, "data_editor", real)
+    _button(at, "Save alert").click().run()
+    assert not at.exception, at.exception
+    assert ("size", 0, True) in [(f.column, f.decimals, f.thousands) for f in store.alert(alert.id).formats]

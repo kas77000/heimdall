@@ -703,13 +703,18 @@ def _lines(text: str) -> list[str]:
 def _formats(d: dict) -> None:
     """How the result's numbers look in Gjallarhorn, the mail and Bifrost."""
     st.markdown("#### Number formats")
-    rows = pd.DataFrame(d.get("formats") or [], columns=["column", "decimals", "thousands", "percent",
-                                                          "prefix", "suffix"])
-    rows["thousands"] = rows["thousands"].fillna(False).astype(bool)
-    rows["percent"] = rows["percent"].fillna(False).astype(bool)
-    rows["decimals"] = pd.to_numeric(rows["decimals"], errors="coerce").astype("Int64")
+    # Streamlit takes a growing table with other starting rows for another table and drops the
+    # edit in flight, so the starting rows stay put for as long as the table is on screen.
+    key, start = K("formats"), K("formats_start")
+    if key not in st.session_state or start not in st.session_state:
+        rows = pd.DataFrame(d.get("formats") or [], columns=["column", "decimals", "thousands", "percent",
+                                                              "prefix", "suffix"])
+        rows["thousands"] = rows["thousands"].fillna(False).astype(bool)
+        rows["percent"] = rows["percent"].fillna(False).astype(bool)
+        rows["decimals"] = pd.to_numeric(rows["decimals"], errors="coerce").astype("Int64")
+        st.session_state[start] = rows
     edited = st.data_editor(
-        rows, num_rows="dynamic", hide_index=True, width="stretch", key=K("formats"),
+        st.session_state[start], num_rows="dynamic", hide_index=True, width="stretch", key=key,
         column_config={
             "column": st.column_config.TextColumn("Column", required=True, help="A column of the result"),
             "decimals": st.column_config.NumberColumn("Decimals", min_value=0, max_value=10, step=1,
