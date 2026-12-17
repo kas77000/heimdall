@@ -4,7 +4,7 @@
   "alerts": [
     {
       "name": "Crossing Opportunities",
-      "description": "For information: a stock with a buy and a sell working at the same time for different clients (basket), where the quantity that could cross is more than 1% of ADV or at least USD 300K. Working = today's parents whose last state is activated, with quantity left (size - make). Each client's orders are added up per stock and side; the quantity that could cross is the smaller of the buy and the sell left. USD notional = that quantity x previous close (target_stock adjclose) x fxlast; % ADV = that quantity / target_stock adv. One line per stock, buying client and selling client. Checked every minute, 08:00-18:00 Hong Kong time, Monday to Friday; it notifies only when a new pair appears.",
+      "description": "For information: a buy order and a sell order of the same stock (sym), from different clients (basket), each more than 1% of ADV or at least USD 300K. USD = size x previous close (target_stock adjclose) x fxlast; % ADV = size / target_stock adv. The order lines are shown. Checked every minute, 08:00-18:00 Hong Kong time, Monday to Friday; it notifies only when a new order line appears.",
       "group": "Crossing",
       "severity": "info",
       "enabled": false,
@@ -30,57 +30,21 @@
       "steps": [
         {
           "kind": "kdb",
-          "name": "pairs",
+          "name": "orders",
           "connection": "OMS RT",
           "mode": "raw",
-          "raw_q": "{[d]\n  t:select date,id_server,id_target,basket,trader,sym,side,sidesign,size\n    from target\n    where date=d, not null basket;\n  ids:exec distinct id_target from t;\n  s:select state:last state, make:last make\n    by date,id_server,id_target\n    from target_state\n    where date=d, id_target in ids;\n  r:select from (t lj s) where state=`activated;\n  r:update remaining:size-0^make from r;\n  r:select from r where remaining>0;\n  x:select date,id_server,id_target,adv,adjclose,fxlast,currency\n    from target_stock\n    where date=d, id_target in r`id_target;\n  r:r lj `date`id_server`id_target xkey x;\n  c:0!select n_orders:count i, qty:sum remaining, traders:{\", \" sv string distinct x} trader,\n      adv:last adv, px:last adjclose, fx:last fxlast, currency:last currency\n    by sym,basket,buy:sidesign>0\n    from r;\n  b:select sym, buy_client:basket, buy_orders:n_orders, buy_qty:qty, buy_traders:traders,\n      adv, px, fx, currency\n    from c\n    where buy;\n  v:select sym, sell_client:basket, sell_orders:n_orders, sell_qty:qty, sell_traders:traders\n    from c\n    where not buy;\n  p:select from ej[`sym;b;v] where buy_client<>sell_client;\n  update pair:`$(string sym),'\"|\",'(string buy_client),'\"|\",'string sell_client, cross_qty:buy_qty&sell_qty\n    from p\n }[.z.D]",
-          "note": "Working orders by stock, client and side; every buying client against every other selling client of the same stock, with ADV, previous close and fx from target_stock"
-        },
-        {
-          "kind": "compute",
-          "name": "cross",
-          "source": "pairs",
-          "note": "USD notional and % ADV of the quantity that could cross, rounded for display; kept when it is more than 1% of ADV or at least USD 300K (compared before rounding)",
-          "derive": [
-            {
-              "column": "cross_usd",
-              "expr": "round(cross_qty * px * fx, 0)"
-            },
-            {
-              "column": "pct_adv",
-              "expr": "round(cross_qty / adv * 100, 2) if adv > 0 else None"
-            }
-          ],
-          "where": "(adv > 0 and cross_qty > adv / 100) or cross_qty * px * fx >= 300000",
-          "keep": [
-            "sym",
-            "buy_client",
-            "sell_client",
-            "cross_qty",
-            "cross_usd",
-            "pct_adv",
-            "buy_qty",
-            "sell_qty",
-            "buy_orders",
-            "sell_orders",
-            "buy_traders",
-            "sell_traders",
-            "adv",
-            "px",
-            "currency",
-            "fx",
-            "pair"
-          ]
+          "raw_q": "{[d]\n  t:select date,id_server,id_target,basket,trader,sym,side,sidesign,size\n    from target\n    where date=d;\n  x:select date,id_server,id_target,adv,adjclose,fxlast\n    from target_stock\n    where date=d, id_target in t`id_target;\n  t:t lj `date`id_server`id_target xkey x;\n  t:update usd:size*adjclose*fxlast, pct_adv:?[adv>0;100*size%adv;0n] from t;\n  t:select from t where (pct_adv>1) or usd>=300000;\n  bo:select sym, bs:id_server, bt:id_target, bc:basket from t where sidesign>0;\n  so:select sym, ss:id_server, st:id_target, sc:basket from t where sidesign<0;\n  p:select from ej[`sym;bo;so] where bc<>sc;\n  ids:(select id_server:bs, id_target:bt from p),select id_server:ss, id_target:st from p;\n  r:select from t where ([]id_server;id_target) in ids;\n  `sym`side`basket xasc select date,id_server,id_target,basket,trader,sym,side,size,usd,pct_adv,\n      order:`$(string id_server),'\"|\",'string id_target\n    from r\n }[.z.D]",
+          "note": "Today's orders more than 1% of ADV or at least USD 300K (size x previous close x fxlast); kept when a buy and a sell of the same sym, both that big, are from different clients"
         }
       ],
       "condition": {
         "type": "has_rows",
-        "step": "cross"
+        "step": "orders"
       },
       "rearm": {
         "mode": "delta",
         "delta_measure": "rows",
-        "delta_key": "pair",
+        "delta_key": "order",
         "delta_amount": 1.0,
         "delta_unit": "abs",
         "delta_direction": "up"
@@ -98,7 +62,7 @@
     },
     {
       "name": "COBO",
-      "description": "A client (basket) buying and selling the same stock at the same time. Working = today's parents whose last state is activated, with quantity left (size - make). One line per client and stock, with its buy and sell orders added up. Checked every minute, 08:00-18:00 Hong Kong time, Monday to Friday; it notifies only when a new client and stock appear.",
+      "description": "A client (basket) with a buy and a sell on the same stock (sym) today: the order lines are shown. Checked every minute, 08:00-18:00 Hong Kong time, Monday to Friday; it notifies only when a new client and stock appear.",
       "group": "Crossing",
       "severity": "warning",
       "enabled": false,
@@ -127,8 +91,8 @@
           "name": "cobo",
           "connection": "OMS RT",
           "mode": "raw",
-          "raw_q": "{[d]\n  t:select date,id_server,id_target,basket,trader,sym,side,sidesign,size\n    from target\n    where date=d, not null basket;\n  ids:exec distinct id_target from t;\n  s:select state:last state, make:last make\n    by date,id_server,id_target\n    from target_state\n    where date=d, id_target in ids;\n  r:select from (t lj s) where state=`activated;\n  r:update remaining:size-0^make from r;\n  r:select from r where remaining>0;\n  c:0!select n_orders:count i, qty:sum remaining, traders:{\", \" sv string distinct x} trader\n    by sym,basket,buy:sidesign>0\n    from r;\n  b:select sym, basket, buy_orders:n_orders, buy_qty:qty, buy_traders:traders\n    from c\n    where buy;\n  v:select sym, basket, sell_orders:n_orders, sell_qty:qty, sell_traders:traders\n    from c\n    where not buy;\n  p:ej[`sym`basket;b;v];\n  select pair:`$(string basket),'\"|\",'string sym, basket, sym,\n      buy_orders, buy_qty, buy_traders, sell_orders, sell_qty, sell_traders\n    from p\n }[.z.D]",
-          "note": "Working orders by stock, client and side; a client with both a buy and a sell on one stock"
+          "raw_q": "{[d]\n  t:select date,id_server,id_target,basket,trader,sym,side,sidesign,size\n    from target\n    where date=d;\n  k:select from (select nb:sum sidesign>0, ns:sum sidesign<0 by basket,sym from t) where nb>0, ns>0;\n  r:select from t where ([]basket;sym) in key k;\n  `basket`sym`side xasc update pair:`$(string basket),'\"|\",'string sym from r\n }[.z.D]",
+          "note": "Today's orders of a client (basket) with a buy and a sell on the same stock: those lines"
         }
       ],
       "condition": {
@@ -137,7 +101,9 @@
       },
       "rearm": {
         "mode": "delta",
-        "delta_measure": "rows",
+        "delta_measure": "value",
+        "delta_column": "sidesign",
+        "delta_agg": "max",
         "delta_key": "pair",
         "delta_amount": 1.0,
         "delta_unit": "abs",

@@ -1,6 +1,6 @@
 """The shipped alerts examples/alerts/crossing-cobo.json (Crossing Opportunities, COBO), run against fakes."""
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
@@ -14,27 +14,19 @@ CONNS = {"OMS RT": Connection(name="OMS RT", kind="kdb", host="h", port=1)}
 NOW = datetime(2026, 12, 17, 3, 0, tzinfo=timezone.utc)          # 11:00 in Hong Kong, a Thursday
 
 
-def _pairs(**cols) -> pd.DataFrame:
-    """What the Crossing query returns: one row per stock, buying client and selling client."""
-    base = {"sym": ["005930.KS", "7203.T", "0700.HK", "2330.TW"],
-            "buy_client": ["CLIENT_A", "CLIENT_C", "CLIENT_E", "CLIENT_G"],
-            "sell_client": ["CLIENT_B", "CLIENT_D", "CLIENT_F", "CLIENT_H"],
-            "buy_orders": [1, 2, 1, 1], "sell_orders": [1, 1, 1, 1],
-            "buy_qty": [5000, 20000, 100, 3000], "sell_qty": [8000, 10000, 100, 3000],
-            "buy_traders": ["jdoe"] * 4, "sell_traders": ["asmith"] * 4,
-            "adv": [1_000_000.0, 500_000.0, 10_000_000.0, 0.0],
-            "px": [70000.0, 2500.0, 400.0, 1000.0], "fx": [0.00075, 0.0067, 0.128, 0.031],
-            "currency": ["KRW", "JPY", "HKD", "TWD"]}
-    base.update(cols)
-    df = pd.DataFrame(base)
-    df["cross_qty"] = df[["buy_qty", "sell_qty"]].min(axis=1)
-    df["pair"] = df["sym"] + "|" + df["buy_client"] + "|" + df["sell_client"]
-    return df
+# What the Crossing query returns: the order lines, each big enough, of a buy and a sell of one
+# stock from different clients.
+CROSS = pd.DataFrame({"date": ["2026-12-17"] * 2, "id_server": [1, 1], "id_target": [21, 22],
+                      "basket": ["CLIENT_C", "CLIENT_D"], "trader": ["jdoe", "asmith"],
+                      "sym": ["7203.T"] * 2, "side": ["buy", "sell"], "size": [20000, 10000],
+                      "usd": [335000.0, 167500.0], "pct_adv": [4.0, 2.0], "order": ["1|21", "1|22"]})
 
 
-COBO = pd.DataFrame({"pair": ["CLIENT_A|005930.KS"], "basket": ["CLIENT_A"], "sym": ["005930.KS"],
-                     "buy_orders": [1], "buy_qty": [5000], "buy_traders": ["jdoe"],
-                     "sell_orders": [2], "sell_qty": [3000], "sell_traders": ["jdoe, asmith"]})
+# What the COBO query returns: the order lines of each client with a buy and a sell on one stock.
+COBO = pd.DataFrame({"date": ["2026-12-17"] * 3, "id_server": [1] * 3, "id_target": [11, 12, 13],
+                     "basket": ["CLIENT_A"] * 3, "trader": ["jdoe", "jdoe", "asmith"],
+                     "sym": ["005930.KS"] * 3, "side": ["buy", "sell", "sell"], "sidesign": [1, -1, -1],
+                     "size": [5000, 2000, 1000], "pair": ["CLIENT_A|005930.KS"] * 3})
 
 
 class Res:
@@ -65,69 +57,44 @@ def _q(name) -> str:
     return " ".join(_alert(name).steps[0].raw_q.split())
 
 
-def test_both_alerts_are_valid_check_every_minute_and_notify_only_new_pairs():
-    for name, sev in (("Crossing Opportunities", "info"), ("COBO", "warning")):
+def test_both_alerts_are_valid_check_every_minute_and_notify_only_what_is_new():
+    for name, sev, key in (("Crossing Opportunities", "info", "order"), ("COBO", "warning", "pair")):
         a = _alert(name)
         assert validate(a, CONNS, {}) == []
-        assert a.severity == sev and a.interval_secs == 60 and a.active_hours.enabled
-        assert a.rearm.mode == "delta" and a.rearm.delta_key == "pair" and a.rearm.delta_measure == "rows"
+        assert a.severity == sev and a.interval_secs == 60
+        h = a.active_hours
+        assert h.enabled and h.days == [0, 1, 2, 3, 4] and h.tz == "Asia/Hong_Kong"
+        assert (h.windows[0].start, h.windows[0].end) == ("08:00", "18:00")
+        assert a.rearm.mode == "delta" and a.rearm.delta_key == key and a.rearm.delta_direction == "up"
         assert a.channels.gjallarhorn.enabled and a.channels.gjallarhorn.audience == []
         q = _q(name)
         assert q.count("[") == q.count("]") and q.count("{") == q.count("}") and q.count("(") == q.count(")")
-        assert "state=`activated" in q and "remaining:size-0^make" in q and "where remaining>0" in q
-        assert "by sym,basket,buy:sidesign>0" in q                          # short sells are sells
-        assert "not null basket" in q
+        # Only what was asked: today's orders, whatever their state or what is left on them.
+        assert "from target where date=d;" in q
+        assert "target_state" not in q and "remaining" not in q and "activated" not in q
+        assert "null basket" not in q
 
 
 def test_the_queries_are_laid_out_as_q_reads_them():
     for name in ("Crossing Opportunities", "COBO"):
         lines = _alert(name).steps[0].raw_q.split("\n")
-        assert len(lines) > 10 and lines[0] == "{[d]" and lines[-1] == " }[.z.D]"
+        assert len(lines) > 5 and lines[0] == "{[d]" and lines[-1] == " }[.z.D]"
         assert all(line.startswith(" ") for line in lines[1:]) and "\t" not in "".join(lines)
         assert not any(" /" in line for line in lines)
 
 
-def test_crossing_pairs_different_clients_on_the_same_stock():
+def test_crossing_is_exactly_the_rule_asked_for():
     q = _q("Crossing Opportunities")
-    assert "ej[`sym;b;v] where buy_client<>sell_client" in q
-    assert "cross_qty:buy_qty&sell_qty" in q
-    assert "adv,adjclose,fxlast,currency from target_stock" in q
-
-
-def test_crossing_keeps_more_than_1_pct_adv_or_300k_usd():
-    out = run_steps(_alert("Crossing Opportunities"), Res(_pairs()), cache=StepCache(), day="2026-12-17")
-    assert [o.error for o in out] == [None, None]
-    got = out[-1].df.set_index("sym")
-    # 005930: 5000 of 1M ADV = 0.5%, 5000 x 70000 x 0.00075 = 262,500 USD: neither, out.
-    # 7203: 10000 of 500K = 2%: in. 0700: 100 x 400 x 0.128 = 5,120 USD, 0.001%: out.
-    # 2330: no ADV (0), 3000 x 1000 x 0.031 = 93,000 USD: out, and no division by zero.
-    assert list(got.index) == ["7203.T"]
-    assert got.loc["7203.T", "pct_adv"] == 2.0 and got.loc["7203.T", "cross_usd"] == 167500.0
-    assert list(out[-1].df.columns)[:6] == ["sym", "buy_client", "sell_client", "cross_qty", "cross_usd", "pct_adv"]
-
-
-def test_300k_usd_alone_is_enough():
-    df = _pairs(buy_qty=[6000, 0, 0, 0], sell_qty=[6000, 0, 0, 0])      # 6000 x 70000 x 0.00075 = 315,000
-    out = run_steps(_alert("Crossing Opportunities"), Res(df), cache=StepCache(), day="d")
-    assert list(out[-1].df["sym"]) == ["005930.KS"] and out[-1].df["cross_usd"].iloc[0] == 315000.0
-
-
-def test_1_pct_adv_is_compared_before_rounding():
-    # 005930: exactly 1% of ADV, not more: out. 7203: 5001 of 500K = 1.0002%, shown as 1.0: in.
-    df = _pairs(buy_qty=[10000, 5001, 0, 0], sell_qty=[10000, 5001, 0, 0], px=[1.0, 1.0, 400.0, 1000.0])
-    out = run_steps(_alert("Crossing Opportunities"), Res(df), cache=StepCache(), day="d")
-    assert list(out[-1].df["sym"]) == ["7203.T"] and out[-1].df["pct_adv"].iloc[0] == 1.0
-
-
-def test_a_stock_without_adv_or_fx_is_judged_on_what_is_known():
-    # No ADV anywhere: only the USD test can keep a line. 005930 has no fx either: out, however big.
-    # 7203: 20000 x 2500 x 0.0067 = 335,000 USD: in, with no % ADV.
-    df = _pairs(adv=[float("nan")] * 4, fx=[float("nan"), 0.0067, 0.128, 0.031],
-                buy_qty=[90000, 20000, 100, 3000], sell_qty=[90000, 20000, 100, 3000])
-    out = run_steps(_alert("Crossing Opportunities"), Res(df), cache=StepCache(), day="d")
-    assert out[-1].error is None
-    assert list(out[-1].df["sym"]) == ["7203.T"] and out[-1].df["cross_usd"].iloc[0] == 335000.0
-    assert pd.isna(out[-1].df["pct_adv"].iloc[0])
+    # Each order's size in USD at the previous close, and as a share of ADV.
+    assert "adv,adjclose,fxlast from target_stock" in q
+    assert "usd:size*adjclose*fxlast" in q and "pct_adv:?[adv>0;100*size%adv;0n]" in q
+    # Both orders must pass: the size test comes before pairing.
+    assert q.index("where (pct_adv>1) or usd>=300000") < q.index("ej[`sym;bo;so]")
+    assert "ej[`sym;bo;so] where bc<>sc" in q                               # same sym, different clients
+    assert "where sidesign>0" in q and "where sidesign<0" in q
+    assert "select from t where ([]id_server;id_target) in ids" in q        # the order lines themselves
+    out = run_steps(_alert("Crossing Opportunities"), Res(CROSS), cache=StepCache(), day="d")
+    assert out[-1].error is None and len(out[-1].df) == 2
 
 
 def _run(name, df, state):
@@ -140,29 +107,38 @@ def _run(name, df, state):
     return ev
 
 
-def test_crossing_notifies_only_when_a_new_pair_appears():
+def test_crossing_notifies_only_when_a_new_order_line_appears():
     state = AlertState()
-    one = _pairs().iloc[[1]]                                    # 7203: C buys, D sells, 2% ADV
-    assert _run("Crossing Opportunities", one, state).notify == "trigger"
-    assert _run("Crossing Opportunities", one, state).notify is None            # same pair: quiet
-    bigger = one.assign(buy_qty=[40000], sell_qty=[30000], cross_qty=[30000])
-    assert _run("Crossing Opportunities", bigger, state).notify is None         # same pair, more size: quiet
-    two = pd.concat([one, one.assign(sell_client=["CLIENT_X"], pair=["7203.T|CLIENT_C|CLIENT_X"])])
-    ev = _run("Crossing Opportunities", two, state)
-    assert ev.notify == "trigger" and len(ev.judged) == 2                     # a new pair: both lines shown
-    assert _run("Crossing Opportunities", one, state).notify is None            # one went away: quiet
+    assert _run("Crossing Opportunities", CROSS, state).notify == "trigger"
+    assert _run("Crossing Opportunities", CROSS, state).notify is None         # same lines: quiet
+    more = pd.concat([CROSS, CROSS.iloc[[1]].assign(id_target=[23], basket=["CLIENT_X"], order=["1|23"])])
+    ev = _run("Crossing Opportunities", more, state)
+    assert ev.notify == "trigger" and len(ev.judged) == 3                     # a new line: all shown
+    assert _run("Crossing Opportunities", CROSS, state).notify is None         # one went away: quiet
 
 
-def test_cobo_flags_a_client_on_both_sides_and_notifies_new_ones_only():
+def test_cobo_is_exactly_the_rule_asked_for():
+    # Today's orders, whatever their state or what is left on them: same client (basket),
+    # same stock, a buy and a sell. The lines themselves are shown, not a summary.
     q = _q("COBO")
-    assert "ej[`sym`basket;b;v]" in q                           # same client, same stock, buy and sell
+    assert "from target where date=d;" in q and "target_state" not in q and "remaining" not in q
+    assert "nb:sum sidesign>0, ns:sum sidesign<0 by basket,sym from t) where nb>0, ns>0" in q
+    assert "select from t where ([]basket;sym) in key k" in q
+    out = run_steps(_alert("COBO"), Res(COBO), cache=StepCache(), day="d")
+    assert out[-1].error is None and len(out[-1].df) == 3
+
+
+def test_cobo_notifies_new_client_and_stock_only():
     state = AlertState()
     assert _run("COBO", COBO, state).notify == "trigger"
-    assert _run("COBO", COBO, state).notify is None
-    more = pd.concat([COBO, COBO.assign(pair=["CLIENT_B|7203.T"], basket=["CLIENT_B"], sym=["7203.T"])])
-    assert _run("COBO", more, state).notify == "trigger"
+    assert _run("COBO", COBO, state).notify is None                            # same situation: quiet
+    one_more = pd.concat([COBO, COBO.iloc[[1]].assign(id_target=[14])])
+    assert _run("COBO", one_more, state).notify is None                        # another order, same pair: quiet
+    other = COBO.assign(basket=["CLIENT_B"] * 3, sym=["7203.T"] * 3, pair=["CLIENT_B|7203.T"] * 3)
+    ev = _run("COBO", pd.concat([one_more, other]), state)
+    assert ev.notify == "trigger" and len(ev.judged) == 7                      # a new pair: every line shown
     assert _run("COBO", COBO.iloc[0:0], state).notify is None and not state.last_triggered   # cleared
-    assert _run("COBO", COBO, state).notify == "trigger"        # back after clearing: new again
+    assert _run("COBO", COBO, state).notify == "trigger"                       # back after clearing: new again
 
 
 def test_import_brings_both_alerts(store, engine, huginn):
