@@ -112,7 +112,7 @@ def test_crossing_is_exactly_the_rule_asked_for():
     assert q.index("where (pct_adv>1) or usd>=300000") < q.index("ej[`sym;bo;so]")
     assert "ej[`sym;bo;so] where buy_cli<>sell_cli" in q                               # same sym, different clients
     assert "where sidesign>0" in q and "where sidesign<0" in q
-    assert "select from t where ([]id_server;id_target) in ids" in q        # the order lines themselves
+    assert "r:delete hit from select from (t lj f) where hit;" in q        # the order lines themselves
     out = run_steps(_alert("Crossing Opportunities"), Res(CROSS), cache=StepCache(), day="d")
     assert out[-1].error is None and len(out[-1].df) == 2
 
