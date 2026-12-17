@@ -75,6 +75,29 @@ def test_both_alerts_are_valid_check_every_minute_and_notify_only_what_is_new():
         assert "from target_state" in q and "null basket" not in q
 
 
+def test_the_queries_name_nothing_after_a_q_builtin():
+    # q rejects a built-in (ss, sv, in, like...) used as a column or variable name, e.g. 'ss.
+    builtins = {"ss", "sv", "vs", "in", "like", "sum", "max", "min", "avg", "last", "first", "count",
+                "type", "key", "value", "string", "where", "select", "from", "by", "and", "or", "not",
+                "xasc", "xkey", "lj", "ej", "ij", "uj", "delete", "update", "exec", "til", "neg", "abs",
+                "all", "any", "cols", "dev", "div", "each", "except", "fills", "flip", "inter", "mod",
+                "next", "prev", "rank", "ratios", "reverse", "show", "signum", "sqrt", "ssr", "sublist",
+                "union", "upper", "lower", "wavg", "within", "wsum", "xbar", "xcol", "xcols", "xdesc",
+                "xexp", "xlog", "xprev", "xrank", "attr", "asc", "desc", "enlist", "null", "distinct",
+                "group", "iasc", "idesc", "med", "var", "sdev", "scov", "svar", "cor", "cov", "differ",
+                "do", "if", "while", "exit", "get", "set", "load", "save", "read0", "read1", "meta",
+                "tables", "view", "views", "hcount", "hdel", "hopen", "hclose", "hsym", "parse", "eval",
+                "raze", "ltrim", "rtrim", "trim", "lsq", "mmu", "inv", "prd", "sums", "prds", "maxs",
+                "mins", "deltas", "mavg", "mcount", "mdev", "mmax", "mmin", "msum", "rotate", "sv",
+                "wj", "wj1", "aj", "aj0", "asof", "pj", "fby", "getenv", "setenv", "gtime", "ltime",
+                "insert", "upsert", "md5", "tan", "sin", "cos", "exp", "log", "floor", "ceiling", "string"}
+    import re
+    for name in ("Crossing Opportunities", "COBO"):
+        q = _alert(name).steps[0].raw_q
+        named = set(re.findall(r"([A-Za-z_][A-Za-z0-9_]*):(?!:)", q))
+        assert not (named & builtins), (name, named & builtins)
+
+
 def test_the_queries_are_laid_out_as_q_reads_them():
     for name in ("Crossing Opportunities", "COBO"):
         lines = _alert(name).steps[0].raw_q.split("\n")
@@ -90,7 +113,7 @@ def test_crossing_is_exactly_the_rule_asked_for():
     assert "usd:size*adjclose*fxlast" in q and "pct_adv:?[adv>0;100*size%adv;0n]" in q
     # Both orders must pass: the size test comes before pairing.
     assert q.index("where (pct_adv>1) or usd>=300000") < q.index("ej[`sym;bo;so]")
-    assert "ej[`sym;bo;so] where bc<>sc" in q                               # same sym, different clients
+    assert "ej[`sym;bo;so] where buy_cli<>sell_cli" in q                               # same sym, different clients
     assert "where sidesign>0" in q and "where sidesign<0" in q
     assert "select from t where ([]id_server;id_target) in ids" in q        # the order lines themselves
     out = run_steps(_alert("Crossing Opportunities"), Res(CROSS), cache=StepCache(), day="d")
