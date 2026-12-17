@@ -97,8 +97,6 @@ def compose(alert: Alert, ev: Evaluation, kind: str, bifrost_url: str = "",
         lines.append(f"{ev.row_count} row(s) in '{ev.judged_step}'.")
         if alert.severity_rules and getattr(ev, "severity_why", ""):
             lines.append(f"Severity {severity}: {ev.severity_why}.")
-        if ev.moves:
-            lines.append("Firing again because " + "; ".join(ev.moves) + ".")
     elif kind == "error":
         lines.append(f"The alert failed {alert.channels.error_after} time(s) in a row: {ev.error}")
     else:

@@ -100,7 +100,7 @@ def test_a_firing_alert_notifies_again_only_when_the_value_moved_enough(store, e
     run = _run(engine, store, a, px(116), table, 2)                                # +6 from 110
     assert run["notified"] == "trigger" and run["triggered"]
     assert "moved 110 → 116" in run["message"]
-    assert "Firing again because max px moved 110 → 116" in sent["email"][-1][1].text
+    assert "Firing again because" not in sent["email"][-1][1].text                   # not in the mail
     assert _run(engine, store, a, px(119), table, 3)["notified"] is None          # +3 from 116
     assert _run(engine, store, a, px(111), table, 4)["notified"] == "trigger"     # -5 from 116
     assert len(sent["email"]) == 3
@@ -130,7 +130,7 @@ def test_rows_added_or_removed_notifies_again(store, engine, sent, table):
     assert _run(engine, store, a, rows(3), table, 1)["notified"] is None          # same count
     run = _run(engine, store, a, rows(5), table, 2)
     assert run["notified"] == "trigger" and "went from 3 to 5 rows (2 more)" in run["message"]
-    assert "Firing again because the result went from 3 to 5 rows (2 more)" in sent["email"][-1][1].text
+    assert "Firing again because" not in sent["email"][-1][1].text
     run = _run(engine, store, a, rows(4), table, 3)
     assert run["notified"] == "trigger" and "(1 fewer)" in run["message"]
     assert _run(engine, store, a, rows(4), table, 4)["notified"] is None

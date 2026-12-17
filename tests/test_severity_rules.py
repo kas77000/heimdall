@@ -137,7 +137,8 @@ def test_a_rise_in_severity_notifies_again_a_fall_does_not(store, engine, sent, 
     run = _run(engine, store, a, 120, table, 2)                                     # critical
     assert run["notified"] == "trigger" and "it is now critical (120 rows > 100), it was warning" in run["message"]
     assert sent["email"][-1][1].subject.startswith("[CRITICAL] ")
-    assert "Firing again because it is now critical" in sent["email"][-1][1].text
+    assert "Severity critical: 120 rows > 100." in sent["email"][-1][1].text
+    assert "Firing again because" not in sent["email"][-1][1].text
     assert _run(engine, store, a, 60, table, 3)["notified"] is None                 # back to warning: quiet
     assert _run(engine, store, a, 130, table, 4)["notified"] is None                # critical was notified already
     assert len(sent["email"]) == 2
