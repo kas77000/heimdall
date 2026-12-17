@@ -19,14 +19,14 @@ NOW = datetime(2026, 12, 17, 3, 0, tzinfo=timezone.utc)          # 11:00 in Hong
 CROSS = pd.DataFrame({"date": ["2026-12-17"] * 2, "id_server": [1, 1], "id_target": [21, 22],
                       "basket": ["CLIENT_C", "CLIENT_D"], "trader": ["jdoe", "asmith"],
                       "sym": ["7203.T"] * 2, "side": ["buy", "sell"], "size": [20000, 10000],
-                      "usd": [335000.0, 167500.0], "pct_adv": [4.0, 2.0], "order": ["1|21", "1|22"]})
+                      "usd": [335000.0, 167500.0], "pct_adv": [4.0, 2.0]})
 
 
 # What the COBO query returns: the order lines of each client with a buy and a sell on one stock.
 COBO = pd.DataFrame({"date": ["2026-12-17"] * 3, "id_server": [1] * 3, "id_target": [11, 12, 13],
                      "basket": ["CLIENT_A"] * 3, "trader": ["jdoe", "jdoe", "asmith"],
                      "sym": ["005930.KS"] * 3, "side": ["buy", "sell", "sell"], "sidesign": [1, -1, -1],
-                     "size": [5000, 2000, 1000], "pair": ["CLIENT_A|005930.KS"] * 3})
+                     "size": [5000, 2000, 1000]})
 
 
 class Res:
@@ -58,7 +58,7 @@ def _q(name) -> str:
 
 
 def test_both_alerts_are_valid_check_every_minute_and_notify_only_what_is_new():
-    for name, sev, key in (("Crossing Opportunities", "info", "order"), ("COBO", "warning", "pair")):
+    for name, sev, key in (("Crossing Opportunities", "info", "id_server,id_target"), ("COBO", "warning", "basket,sym")):
         a = _alert(name)
         assert validate(a, CONNS, {}) == []
         assert a.severity == sev and a.interval_secs == 60
@@ -134,7 +134,7 @@ def test_crossing_notifies_only_when_a_new_order_line_appears():
     state = AlertState()
     assert _run("Crossing Opportunities", CROSS, state).notify == "trigger"
     assert _run("Crossing Opportunities", CROSS, state).notify is None         # same lines: quiet
-    more = pd.concat([CROSS, CROSS.iloc[[1]].assign(id_target=[23], basket=["CLIENT_X"], order=["1|23"])])
+    more = pd.concat([CROSS, CROSS.iloc[[1]].assign(id_target=[23], basket=["CLIENT_X"])])
     ev = _run("Crossing Opportunities", more, state)
     assert ev.notify == "trigger" and len(ev.judged) == 3                     # a new line: all shown
     assert _run("Crossing Opportunities", CROSS, state).notify is None         # one went away: quiet
@@ -157,7 +157,7 @@ def test_cobo_notifies_new_client_and_stock_only():
     assert _run("COBO", COBO, state).notify is None                            # same situation: quiet
     one_more = pd.concat([COBO, COBO.iloc[[1]].assign(id_target=[14])])
     assert _run("COBO", one_more, state).notify is None                        # another order, same pair: quiet
-    other = COBO.assign(basket=["CLIENT_B"] * 3, sym=["7203.T"] * 3, pair=["CLIENT_B|7203.T"] * 3)
+    other = COBO.assign(basket=["CLIENT_B"] * 3, sym=["7203.T"] * 3)
     ev = _run("COBO", pd.concat([one_more, other]), state)
     assert ev.notify == "trigger" and len(ev.judged) == 7                      # a new pair: every line shown
     assert _run("COBO", COBO.iloc[0:0], state).notify is None and not state.last_triggered   # cleared
@@ -167,4 +167,4 @@ def test_cobo_notifies_new_client_and_stock_only():
 def test_import_brings_both_alerts(store, engine, huginn):
     report = huginn.post("/import", _bundle())
     assert sorted(report["alerts"]) == ["COBO", "Crossing Opportunities"]
-    assert store.alert_by_name("COBO").rearm.delta_key == "pair"
+    assert store.alert_by_name("COBO").rearm.delta_key == "basket,sym"

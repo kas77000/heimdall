@@ -18,6 +18,13 @@ def R(**kw) -> Rearm:
 
 # -- measuring and comparing ---------------------------------------------------------
 
+def test_the_key_can_be_several_columns():
+    df = pd.DataFrame({"basket": ["C1", "C1", "C2"], "sym": ["A", "A", "A"], "px": [1.0, 2.0, 3.0]})
+    assert conditions.measure(R(delta_measure="rows", delta_key="basket, sym"), df) == {"C1|A": 2.0, "C2|A": 1.0}
+    with pytest.raises(conditions.ConditionError, match="'nope' is not in the result"):
+        conditions.measure(R(delta_measure="rows", delta_key="basket,nope"), df)
+
+
 def test_measure_whole_table_per_key_and_rows():
     df = pd.DataFrame({"sym": ["A", "A", "B"], "px": [1.0, 3.0, 10.0]})
     assert conditions.measure(R(), df) == {"": 10.0}

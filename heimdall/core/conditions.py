@@ -212,9 +212,14 @@ def measure(rearm: Rearm, df: pd.DataFrame) -> dict[str, float]:
         if df[rearm.delta_column].notna().any() and col.isna().all():
             raise ConditionError(f"re-notify on a move: column '{rearm.delta_column}' is not numeric")
     if rearm.delta_key:
-        if rearm.delta_key not in df.columns:
-            raise ConditionError(f"re-notify on a move: key column '{rearm.delta_key}' is not in the result")
-        keys = df[rearm.delta_key].astype(str)
+        # One column, or several separated by commas ("basket,sym"): their values make the key.
+        names = [n.strip() for n in rearm.delta_key.split(",") if n.strip()]
+        missing = [n for n in names if n not in df.columns]
+        if missing:
+            raise ConditionError(f"re-notify on a move: key column '{missing[0]}' is not in the result")
+        keys = df[names[0]].astype(str)
+        for n in names[1:]:
+            keys = keys + "|" + df[n].astype(str)
         if rearm.delta_measure == "rows":
             out = keys.value_counts()
         else:
