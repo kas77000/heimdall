@@ -69,10 +69,10 @@ def test_both_alerts_are_valid_check_every_minute_and_notify_only_what_is_new():
         assert a.channels.gjallarhorn.enabled and a.channels.gjallarhorn.audience == []
         q = _q(name)
         assert q.count("[") == q.count("]") and q.count("{") == q.count("}") and q.count("(") == q.count(")")
-        # Only what was asked: today's orders, whatever their state or what is left on them.
-        assert "from target where date=d;" in q
-        assert "target_state" not in q and "remaining" not in q and "activated" not in q
-        assert "null basket" not in q
+        # Live orders only: today's orders whose last state is activated, with quantity left.
+        assert "from target where date=d, side<>`sellshort;" in q
+        assert "t:select from (t lj s) where state=`activated, size>0^make;" in q
+        assert "from target_state" in q and "null basket" not in q
 
 
 def test_the_queries_are_laid_out_as_q_reads_them():
@@ -118,10 +118,10 @@ def test_crossing_notifies_only_when_a_new_order_line_appears():
 
 
 def test_cobo_is_exactly_the_rule_asked_for():
-    # Today's orders, whatever their state or what is left on them: same client (basket),
-    # same stock, a buy and a sell. The lines themselves are shown, not a summary.
+    # Live orders: same client (basket), same stock, a buy and a sell.
+    # The lines themselves are shown, not a summary.
     q = _q("COBO")
-    assert "from target where date=d;" in q and "target_state" not in q and "remaining" not in q
+    assert "state=`activated, size>0^make" in q and "remaining" not in q
     assert "nb:sum sidesign>0, ns:sum sidesign<0 by basket,sym from t) where nb>0, ns>0" in q
     assert "select from t where ([]basket;sym) in key k" in q
     out = run_steps(_alert("COBO"), Res(COBO), cache=StepCache(), day="d")
