@@ -1,4 +1,4 @@
-"""The shipped alerts examples/alerts/kr-close.json (KR Rem Qty, KR Close Participation), run against fakes."""
+"""The shipped alerts examples/alerts/kr-close.json (Korea close alerts), run against fakes."""
 import json
 from pathlib import Path
 
@@ -16,12 +16,23 @@ REM = pd.DataFrame({"sym": ["005930.KS", "000660.KS", "035420.KS"], "side": ["bu
                     "size": [10000, 5000, 2000], "make": [4000, 5000, 0], "remaining": [6000, 0, 2000],
                     "close_wo_count": [1, 0, 0], "close_wo_qty": [5000, 0, 0], "shortfall": [1000, 0, 2000]})
 
-# What the KR Close Participation query returns: by basket, sym, side, with the sym's AVGMOC.
-PART = pd.DataFrame({"basket": ["B1", "B1", "B2", "B3"], "sym": ["005930.KS", "000660.KS", "005930.KS", "035420.KS"],
-                     "side": ["buy", "sell", "buy", "buy"], "n_orders": [2, 1, 1, 1],
-                     "size": [10000, 5000, 2000, 800], "make": [4000, 4000, 0, 0],
-                     "remaining": [6000, 1000, 2000, 800],
-                     "AVGMOC": [20000.0, 10000.0, 20000.0, float("nan")]})
+ORDER, BASKET, LCR = "KR Close Participation (by order)", "KR Close Participation (by basket)", "KR Close LCR"
+NAN = float("nan")
+
+# What the by-order query returns: (sym, side, sidesign, close_qty, imbv, imbp, last_px)
+PART = [("A.KS", "buy", 1, 3000, 10000.0, 100.0, 100.0),       # exactly 30%
+        ("B.KS", "buy", 1, 2999, 10000.0, 100.0, 100.0),       # 29.99%: quiet
+        ("C.KS", "buy", 1, 200, 10000.0, 101.5, 100.0),        # 2%, but a buy into +1.5%
+        ("D.KS", "buy", 1, 200, 10000.0, 98.0, 100.0),         # price going away from a buy: quiet
+        ("E.KS", "sellshort", -1, 200, 10000.0, 98.0, 100.0),  # a sell into -2%
+        ("F.KS", "sell", -1, 200, 10000.0, 101.5, 100.0),      # up, for a sell: quiet
+        ("G.KS", "buy", 1, 200, 10000.0, 101.0, 100.0),        # exactly 1% is not more than 1%
+        ("H.KS", "buy", 1, 9000, NAN, 100.0, 100.0)]           # no IMBV: ignored
+
+
+def _part(**extra) -> pd.DataFrame:
+    df = pd.DataFrame(PART, columns=["sym", "side", "sidesign", "close_qty", "imbv", "imbp", "last_px"])
+    return df.assign(date="2026-12-22", basket="B1", size=10000, **extra)
 
 
 class Res:
@@ -51,22 +62,36 @@ def _alert(name) -> Alert:
     return Alert.model_validate(a)
 
 
-def test_both_alerts_are_valid_and_run_only_from_their_schedule():
-    for name in ("KR Rem Qty", "KR Close Participation"):
+def test_the_alerts_are_valid_and_run_only_from_their_schedule():
+    names = ["KR Rem Qty", ORDER, BASKET, LCR]
+    assert [a["name"] for a in _bundle()["alerts"]] == names
+    for name in names:
         a = _alert(name)
         assert validate(a, CONNS, {}) == []
-        assert a.interval_secs == 0 and a.rearm.mode == "every_run"          # once a day, every breach notifies
+        assert a.interval_secs == 0 and a.rearm.mode == "every_run"          # every breach of every run notifies
         assert a.channels.gjallarhorn.enabled and a.channels.gjallarhorn.audience == []   # every trader
         q = _q(name)
         assert q.count("[") == q.count("]") and q.count("{") == q.count("}") and q.count("(") == q.count(")")
         assert 'sym like "*.KS"' in q and ".KQ" not in q
-        assert "state=`activated" in q and "remaining:size-0^make" in q
+        assert "state=`activated" in q and "id_server" not in q
         assert '"9012=*"' in q and 'like "15=1"' in q                       # the sub-tag of 9012, exactly
+        # the closing auction's figures: linked by sym, never the opening's, 0 = nothing yet
+        assert "cname in `IMBP`IMBV, sym in r`sym, time>=14:20:00.000, dvalue>0" in q and "`time xasc c" in q
     sched = {s["alert"]: s for s in _bundle()["schedules"]}
-    assert (sched["KR Rem Qty"]["cron"], sched["KR Close Participation"]["cron"]) == ("20 14 * * 1-5", "21 14 * * 1-5")
+    assert {n: s["cron"] for n, s in sched.items()} == {
+        "KR Rem Qty": "20 14 * * 1-5", ORDER: "21-29 14 * * 1-5", BASKET: "21-29 14 * * 1-5", LCR: "21-29 14 * * 1-5"}
     for s in sched.values():
         assert s["action"] == "run" and s["tz"] == "Asia/Hong_Kong"
         Schedule.model_validate({k: v for k, v in s.items() if k != "alert"} | {"alert_id": 1})
+
+
+def test_off_limit_orders_are_left_out():
+    # buy: ref above the limit; sell: ref below it; no limit (0) = market; no price at all = kept
+    for name in ("KR Rem Qty", ORDER, BASKET):
+        q = _q(name)
+        assert "ref_px:last_px^imbp" in q                                   # IMBP, else the last price
+        assert "where not (limit_price>0)&0<sidesign*ref_px-limit_price" in q
+        assert q.index("ref_px") < q.index("from workorder")
 
 
 def test_rem_qty_counts_close_work_orders_open_at_the_exchange_or_filled():
@@ -76,7 +101,7 @@ def test_rem_qty_counts_close_work_orders_open_at_the_exchange_or_filled():
     q = _q("KR Rem Qty")
     wo = q[q.index("from workorder"):]
     assert '(upper string venue) like "*CLOSE*"' in wo
-    assert "by date,id_server,id_target,id_work from workorder" in q        # last row per child, not every row
+    assert "by date,id_target,id_work from workorder" in q        # last row per child, not every row
     assert 'st:`$first each ":" vs/: string state' in wo                    # the kill reason does not hide the state
     assert "where st in `transmitted`acked`leave`filled" in wo and "activated" not in wo
     assert "close_wo_qty:sum 0|size-0^make" in wo                          # what is left on them: fills are in make already
@@ -94,42 +119,49 @@ def test_rem_qty_is_quiet_when_every_order_is_covered():
     assert out[-1].error is None and out[-1].df.empty
 
 
-def test_participation_groups_like_the_desk_and_links_avgmoc_by_sym():
-    q = _q("KR Close Participation")
-    assert "by basket,sym,side from r" in q
-    assert "from target_column where id_target in r`id_target, cname=`AVGMOC" in q
-    assert "by sym from `time xasc c" in q and "g lj a" in q
+def test_participation_counts_close_work_orders_at_imbp_or_better():
+    for name in (ORDER, BASKET):
+        q = _q(name)
+        assert "where imbp>0, (price<=0)|0<=sidesign*price-imbp" in q       # price 0 = market
+        assert "close_qty:sum size" in q and "AVGMOC" not in q
+        assert "last_px:last lastprice by sym from target_oms" in q
+    assert "by date,basket,sym,side,sidesign from r" in _q(BASKET)
+    assert " by date,basket" not in _q(ORDER)
+
+
+def test_lcr_compares_the_close_price_with_the_limit_or_imbp():
+    q = _q(LCR)
+    assert "should_px:?[limit_price>0;limit_price;imbp]" in q
+    assert "where close_px>0, should_px>0, 0<sidesign*should_px-close_px" in q
+    df = pd.DataFrame({"sym": ["A.KS"], "close_px": [106.0], "should_px": [110.0]})
+    out = run_steps(_alert(LCR), Res(df), cache=StepCache(), day="d")
+    assert [o.error for o in out] == [None] and len(out[-1].df) == 1
 
 
 def test_the_queries_are_laid_out_as_q_reads_them():
     # Sent as typed: q reads a line break inside the lambda as a space only when the next line
     # is indented, so the lambda opens at column 0 and every other line starts with a space.
     # No q comment either: a " /" would end the line's code.
-    for name in ("KR Rem Qty", "KR Close Participation"):
+    for name in ("KR Rem Qty", ORDER, BASKET, LCR):
         lines = _alert(name).steps[0].raw_q.split("\n")
         assert len(lines) > 10 and lines[0] == "{[d]" and lines[-1] == " }[.z.D]"
         assert all(line.startswith(" ") for line in lines[1:]) and "\t" not in "".join(lines)
         assert not any(" /" in line for line in lines)
 
 
-def test_participation_flags_25_pct_of_avgmoc_or_no_avgmoc():
-    out = run_steps(_alert("KR Close Participation"), Res(PART), cache=StepCache(), day="2026-12-11")
-    assert [o.error for o in out] == [None, None]
-    hit = out[-1].df.sort_values(["basket", "sym"])
-    # B1 005930 6000/20000 = 30%; B2 005930 2000/20000 = 10% (quiet); B1 000660 10% (quiet); B3 no AVGMOC
-    assert list(zip(hit["basket"], hit["sym"])) == [("B1", "005930.KS"), ("B3", "035420.KS")]
-    assert hit["pct_of_avgmoc"].iloc[0] == 30.0
+def test_participation_flags_30_pct_of_imbv_or_a_1_pct_push():
+    frames = {ORDER: _part(id_target=1, trader="jdoe", limit_price=0.0, close_px=0.0), BASKET: _part(n_orders=2)}
+    for name, df in frames.items():
+        out = run_steps(_alert(name), Res(df), cache=StepCache(), day="2026-12-22")
+        assert [o.error for o in out] == [None, None]
+        hit = out[-1].df
+        assert list(hit["sym"]) == ["A.KS", "C.KS", "E.KS"]
+        assert list(hit["pct_of_imbv"]) == [30.0, 2.0, 2.0] and list(hit["shift_pct"]) == [0.0, 1.5, -2.0]
 
 
-def test_exactly_25_pct_is_a_breach():
-    df = PART.iloc[[0]].assign(remaining=[5000])
-    out = run_steps(_alert("KR Close Participation"), Res(df), cache=StepCache(), day="d")
-    assert len(out[-1].df) == 1 and out[-1].df["pct_of_avgmoc"].iloc[0] == 25.0
-
-
-def test_import_brings_both_alerts_and_their_schedules(store, engine, huginn):
+def test_import_brings_the_alerts_and_their_schedules(store, engine, huginn):
     report = huginn.post("/import", _bundle())
-    assert sorted(report["alerts"]) == ["KR Close Participation", "KR Rem Qty"] and report["schedules"] == 2
+    assert sorted(report["alerts"]) == sorted(["KR Rem Qty", ORDER, BASKET, LCR]) and report["schedules"] == 4
     a = store.alert_by_name("KR Rem Qty")
     (s,) = store.schedules(a.id)
     assert s.action == "run" and s.cron == "20 14 * * 1-5" and s.tz == "Asia/Hong_Kong"
