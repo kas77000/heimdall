@@ -47,7 +47,7 @@
     },
     {
       "name": "KR Close Participation (by order)",
-      "description": "Today's activated .KS orders (not .KQ) that go in the close (9012 sub-tag 15=1). Close work orders are the workorder children whose venue contains CLOSE, last row per child, whose last state is transmitted, acked, leave or filled. Only close work orders priced at IMBP or better count (buy at or above it, sell at or below it, or market). Off-limit orders are left out: a buy whose limit is below IMBP, or a sell whose limit is above it; market orders are never off limit. IMBP and IMBV are the closing auction's indicative price and volume: the stock's latest value above 0 in target_column since 14:20 Hong Kong time (the opening auction uses the same names). One line per order. Fires when that quantity is 30% of IMBV or more, or when a close work order is priced more than 1% beyond IMBP (above it for a buy, below it for a sell). One sent at market has no price, so only its quantity is checked. close_px is the price furthest beyond IMBP. A stock with no IMBP or IMBV is not checked. Checked every minute from 14:21 to 14:29 Hong Kong time, weekdays. Notifies again only when a new line appears.",
+      "description": "Today's activated .KS orders (not .KQ) that go in the close (9012 sub-tag 15=1). Close work orders are the workorder children whose venue contains CLOSE, last row per child, whose last state is transmitted, acked, leave or filled. Only close work orders priced at IMBP or better count (buy at or above it, sell at or below it, or market). Off-limit orders are left out: a buy whose limit is below IMBP, or a sell whose limit is above it (against the last price while there is no IMBP); market orders are never off limit. IMBP and IMBV are the closing auction's indicative price and volume: the stock's latest value above 0 in target_column since 14:20 Hong Kong time (the opening auction uses the same names). One line per order. Fires when that quantity is 30% of IMBV or more, or when IMBP has shifted more than 1% from the last price in the direction of our side (up for a buy, down for a sell) while our close price is at IMBP or more aggressive. A stock with no IMBP or IMBV is not checked. Checked every minute from 14:21 to 14:29 Hong Kong time, weekdays. Notifies again only when a new line appears.",
       "group": "Close",
       "severity": "critical",
       "enabled": false,
@@ -59,8 +59,8 @@
           "name": "orders",
           "connection": "OMS RT",
           "mode": "raw",
-          "raw_q": "{[d]\n  t:select date,id_target,basket,trader,sym,side,sidesign,size,limit_price,fixmsg\n    from target\n    where date=d, sym like \"*.KS\", fixmsg like \"*15=1*\";\n  inclose:{\n    s:\";\" vs x;\n    v:(enlist \"\"),raze {\"^\" vs 5_x} each s where s like \"9012=*\";\n    any v like \"15=1\"};\n  t:select from t where inclose each string fixmsg;\n  ids:exec distinct id_target from t;\n  s:select state:last state, make:last make, open:last open, leave:last leave\n    by date,id_target\n    from target_state\n    where date=d, id_target in ids;\n  r:select from (t lj s) where state=`activated;\n  r:update make:0^make, remaining:size-0^make from r;\n  c:select time,sym,cname,dvalue\n    from target_column\n    where cname in `IMBP`IMBV, sym in r`sym, time>=14:20:00.000, dvalue>0;\n  c:`time xasc c;\n  r:r lj select imbp:last dvalue by sym from c where cname=`IMBP;\n  r:r lj select imbv:last dvalue by sym from c where cname=`IMBV;\n  r:select from r where imbp>0, not (limit_price>0)&0<sidesign*imbp-limit_price;\n  w:select size:last size, make:last make, price:last price, state:last state\n    by date,id_target,id_work\n    from workorder\n    where date=d, id_target in r`id_target, (upper string venue) like \"*CLOSE*\";\n  w:update st:`$first each \":\" vs/: string state from w;\n  w:select from w where st in `transmitted`acked`leave`filled;\n  w:(0!w) lj `date`id_target xkey select date,id_target,sidesign,imbp from r;\n  w:select from w where (price<=0)|0<=sidesign*price-imbp;\n  w:update push:?[price>0;100*sidesign*(price-imbp)%imbp;0f] from w;\n  w:select close_qty:sum size, close_px:price first idesc push, push:max push\n    by date,id_target\n    from w;\n  r:select from (r lj w) where close_qty>0;\n  select date,id_target,basket,trader,sym,side,sidesign,size,limit_price,\n      close_qty,close_px,imbv,imbp,push\n    from r\n }[.z.D]",
-          "note": "Each order's close work order quantity at IMBP or better, with IMBV, IMBP and how far its price is beyond IMBP"
+          "raw_q": "{[d]\n  t:select date,id_target,basket,trader,sym,side,sidesign,size,limit_price,fixmsg\n    from target\n    where date=d, sym like \"*.KS\", fixmsg like \"*15=1*\";\n  inclose:{\n    s:\";\" vs x;\n    v:(enlist \"\"),raze {\"^\" vs 5_x} each s where s like \"9012=*\";\n    any v like \"15=1\"};\n  t:select from t where inclose each string fixmsg;\n  ids:exec distinct id_target from t;\n  s:select state:last state, make:last make, open:last open, leave:last leave\n    by date,id_target\n    from target_state\n    where date=d, id_target in ids;\n  r:select from (t lj s) where state=`activated;\n  r:update make:0^make, remaining:size-0^make from r;\n  c:select time,sym,cname,dvalue\n    from target_column\n    where cname in `IMBP`IMBV, sym in r`sym, time>=14:20:00.000, dvalue>0;\n  c:`time xasc c;\n  r:r lj select imbp:last dvalue by sym from c where cname=`IMBP;\n  r:r lj select imbv:last dvalue by sym from c where cname=`IMBV;\n  r:r lj select last_px:last lastprice\n    by sym\n    from target_oms\n    where date=d, id_target in ids, lastprice>0;\n  r:update ref_px:last_px^imbp from r;\n  r:select from r where not (limit_price>0)&0<sidesign*ref_px-limit_price;\n  w:select size:last size, make:last make, price:last price, state:last state\n    by date,id_target,id_work\n    from workorder\n    where date=d, id_target in r`id_target, (upper string venue) like \"*CLOSE*\";\n  w:update st:`$first each \":\" vs/: string state from w;\n  w:select from w where st in `transmitted`acked`leave`filled;\n  w:(0!w) lj `date`id_target xkey select date,id_target,sidesign,imbp from r;\n  w:select from w where imbp>0, (price<=0)|0<=sidesign*price-imbp;\n  w:select close_qty:sum size, close_px:last price\n    by date,id_target\n    from w;\n  r:select from (r lj w) where close_qty>0;\n  select date,id_target,basket,trader,sym,side,sidesign,size,limit_price,\n      close_qty,close_px,imbv,imbp,last_px\n    from r\n }[.z.D]",
+          "note": "Each order's close work order quantity at IMBP or better, with IMBV, IMBP and the last price"
         },
         {
           "kind": "compute",
@@ -72,11 +72,11 @@
               "expr": "round(close_qty / imbv * 100, 2)"
             },
             {
-              "column": "push_pct",
-              "expr": "round(push, 2)"
+              "column": "shift_pct",
+              "expr": "round((imbp / last_px - 1) * 100, 2)"
             }
           ],
-          "where": "round(close_qty / imbv * 100, 6) >= 30 or round(push, 6) > 1",
+          "where": "round(close_qty / imbv * 100, 6) >= 30 or round(sidesign * (imbp / last_px - 1) * 100, 6) > 1",
           "keep": [
             "date",
             "id_target",
@@ -87,13 +87,14 @@
             "size",
             "limit_price",
             "close_qty",
+            "close_px",
             "imbv",
             "pct_of_imbv",
             "imbp",
-            "close_px",
-            "push_pct"
+            "last_px",
+            "shift_pct"
           ],
-          "note": "30% of IMBV or more, or a close work order priced more than 1% beyond IMBP"
+          "note": "30% of IMBV or more, or IMBP more than 1% from last in the direction of our side"
         }
       ],
       "condition": {
@@ -122,7 +123,7 @@
     },
     {
       "name": "KR Close Participation (by basket)",
-      "description": "Today's activated .KS orders (not .KQ) that go in the close (9012 sub-tag 15=1). Close work orders are the workorder children whose venue contains CLOSE, last row per child, whose last state is transmitted, acked, leave or filled. Only close work orders priced at IMBP or better count (buy at or above it, sell at or below it, or market). Off-limit orders are left out: a buy whose limit is below IMBP, or a sell whose limit is above it; market orders are never off limit. IMBP and IMBV are the closing auction's indicative price and volume: the stock's latest value above 0 in target_column since 14:20 Hong Kong time (the opening auction uses the same names). Orders are summed by basket, sym and side, so a client splitting one stock over several orders is caught. Fires when that quantity is 30% of IMBV or more, or when a close work order is priced more than 1% beyond IMBP (above it for a buy, below it for a sell). One sent at market has no price, so only its quantity is checked. close_px is the price furthest beyond IMBP. A stock with no IMBP or IMBV is not checked. Checked every minute from 14:21 to 14:29 Hong Kong time, weekdays. Notifies again only when a new line appears.",
+      "description": "Today's activated .KS orders (not .KQ) that go in the close (9012 sub-tag 15=1). Close work orders are the workorder children whose venue contains CLOSE, last row per child, whose last state is transmitted, acked, leave or filled. Only close work orders priced at IMBP or better count (buy at or above it, sell at or below it, or market). Off-limit orders are left out: a buy whose limit is below IMBP, or a sell whose limit is above it (against the last price while there is no IMBP); market orders are never off limit. IMBP and IMBV are the closing auction's indicative price and volume: the stock's latest value above 0 in target_column since 14:20 Hong Kong time (the opening auction uses the same names). Orders are summed by basket, sym and side, so a client splitting one stock over several orders is caught. Fires when that quantity is 30% of IMBV or more, or when IMBP has shifted more than 1% from the last price in the direction of our side (up for a buy, down for a sell) while our close price is at IMBP or more aggressive. A stock with no IMBP or IMBV is not checked. Checked every minute from 14:21 to 14:29 Hong Kong time, weekdays. Notifies again only when a new line appears.",
       "group": "Close",
       "severity": "critical",
       "enabled": false,
@@ -134,8 +135,8 @@
           "name": "baskets",
           "connection": "OMS RT",
           "mode": "raw",
-          "raw_q": "{[d]\n  t:select date,id_target,basket,trader,sym,side,sidesign,size,limit_price,fixmsg\n    from target\n    where date=d, sym like \"*.KS\", fixmsg like \"*15=1*\";\n  inclose:{\n    s:\";\" vs x;\n    v:(enlist \"\"),raze {\"^\" vs 5_x} each s where s like \"9012=*\";\n    any v like \"15=1\"};\n  t:select from t where inclose each string fixmsg;\n  ids:exec distinct id_target from t;\n  s:select state:last state, make:last make, open:last open, leave:last leave\n    by date,id_target\n    from target_state\n    where date=d, id_target in ids;\n  r:select from (t lj s) where state=`activated;\n  r:update make:0^make, remaining:size-0^make from r;\n  c:select time,sym,cname,dvalue\n    from target_column\n    where cname in `IMBP`IMBV, sym in r`sym, time>=14:20:00.000, dvalue>0;\n  c:`time xasc c;\n  r:r lj select imbp:last dvalue by sym from c where cname=`IMBP;\n  r:r lj select imbv:last dvalue by sym from c where cname=`IMBV;\n  r:select from r where imbp>0, not (limit_price>0)&0<sidesign*imbp-limit_price;\n  w:select size:last size, make:last make, price:last price, state:last state\n    by date,id_target,id_work\n    from workorder\n    where date=d, id_target in r`id_target, (upper string venue) like \"*CLOSE*\";\n  w:update st:`$first each \":\" vs/: string state from w;\n  w:select from w where st in `transmitted`acked`leave`filled;\n  w:(0!w) lj `date`id_target xkey select date,id_target,sidesign,imbp from r;\n  w:select from w where (price<=0)|0<=sidesign*price-imbp;\n  w:update push:?[price>0;100*sidesign*(price-imbp)%imbp;0f] from w;\n  w:select close_qty:sum size, close_px:price first idesc push, push:max push\n    by date,id_target\n    from w;\n  r:select from (r lj w) where close_qty>0;\n  0!select n_orders:count i, size:sum size, close_qty:sum close_qty,\n      imbv:first imbv, imbp:first imbp, close_px:close_px first idesc push, push:max push\n    by date,basket,sym,side,sidesign\n    from r\n }[.z.D]",
-          "note": "Close work order quantity at IMBP or better by basket, sym, side, with IMBV, IMBP and how far its price is beyond IMBP"
+          "raw_q": "{[d]\n  t:select date,id_target,basket,trader,sym,side,sidesign,size,limit_price,fixmsg\n    from target\n    where date=d, sym like \"*.KS\", fixmsg like \"*15=1*\";\n  inclose:{\n    s:\";\" vs x;\n    v:(enlist \"\"),raze {\"^\" vs 5_x} each s where s like \"9012=*\";\n    any v like \"15=1\"};\n  t:select from t where inclose each string fixmsg;\n  ids:exec distinct id_target from t;\n  s:select state:last state, make:last make, open:last open, leave:last leave\n    by date,id_target\n    from target_state\n    where date=d, id_target in ids;\n  r:select from (t lj s) where state=`activated;\n  r:update make:0^make, remaining:size-0^make from r;\n  c:select time,sym,cname,dvalue\n    from target_column\n    where cname in `IMBP`IMBV, sym in r`sym, time>=14:20:00.000, dvalue>0;\n  c:`time xasc c;\n  r:r lj select imbp:last dvalue by sym from c where cname=`IMBP;\n  r:r lj select imbv:last dvalue by sym from c where cname=`IMBV;\n  r:r lj select last_px:last lastprice\n    by sym\n    from target_oms\n    where date=d, id_target in ids, lastprice>0;\n  r:update ref_px:last_px^imbp from r;\n  r:select from r where not (limit_price>0)&0<sidesign*ref_px-limit_price;\n  w:select size:last size, make:last make, price:last price, state:last state\n    by date,id_target,id_work\n    from workorder\n    where date=d, id_target in r`id_target, (upper string venue) like \"*CLOSE*\";\n  w:update st:`$first each \":\" vs/: string state from w;\n  w:select from w where st in `transmitted`acked`leave`filled;\n  w:(0!w) lj `date`id_target xkey select date,id_target,sidesign,imbp from r;\n  w:select from w where imbp>0, (price<=0)|0<=sidesign*price-imbp;\n  w:select close_qty:sum size, close_px:last price\n    by date,id_target\n    from w;\n  r:select from (r lj w) where close_qty>0;\n  0!select n_orders:count i, size:sum size, close_qty:sum close_qty,\n      imbv:first imbv, imbp:first imbp, last_px:first last_px\n    by date,basket,sym,side,sidesign\n    from r\n }[.z.D]",
+          "note": "Close work order quantity at IMBP or better by basket, sym, side, with IMBV, IMBP and the last price"
         },
         {
           "kind": "compute",
@@ -147,11 +148,11 @@
               "expr": "round(close_qty / imbv * 100, 2)"
             },
             {
-              "column": "push_pct",
-              "expr": "round(push, 2)"
+              "column": "shift_pct",
+              "expr": "round((imbp / last_px - 1) * 100, 2)"
             }
           ],
-          "where": "round(close_qty / imbv * 100, 6) >= 30 or round(push, 6) > 1",
+          "where": "round(close_qty / imbv * 100, 6) >= 30 or round(sidesign * (imbp / last_px - 1) * 100, 6) > 1",
           "keep": [
             "date",
             "basket",
@@ -163,10 +164,10 @@
             "imbv",
             "pct_of_imbv",
             "imbp",
-            "close_px",
-            "push_pct"
+            "last_px",
+            "shift_pct"
           ],
-          "note": "30% of IMBV or more, or a close work order priced more than 1% beyond IMBP"
+          "note": "30% of IMBV or more, or IMBP more than 1% from last in the direction of our side"
         }
       ],
       "condition": {
