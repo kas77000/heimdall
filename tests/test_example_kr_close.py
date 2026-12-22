@@ -5,6 +5,7 @@ from pathlib import Path
 import pandas as pd
 
 from heimdall.core.chain import StepCache, run_steps, validate
+from heimdall.core.conditions import measure, moves
 from heimdall.core.models import Alert, Connection, Schedule
 
 FILE = Path(__file__).parents[1] / "examples" / "alerts" / "kr-close.json"
@@ -19,20 +20,18 @@ REM = pd.DataFrame({"sym": ["005930.KS", "000660.KS", "035420.KS"], "side": ["bu
 ORDER, BASKET, LCR = "KR Close Participation (by order)", "KR Close Participation (by basket)", "KR Close LCR"
 NAN = float("nan")
 
-# What the by-order query returns: (sym, side, sidesign, close_qty, imbv, imbp, last_px)
-PART = [("A.KS", "buy", 1, 3000, 10000.0, 100.0, 100.0),       # exactly 30%
-        ("B.KS", "buy", 1, 2999, 10000.0, 100.0, 100.0),       # 29.99%: quiet
-        ("C.KS", "buy", 1, 200, 10000.0, 101.5, 100.0),        # 2%, but a buy into +1.5%
-        ("D.KS", "buy", 1, 200, 10000.0, 98.0, 100.0),         # price going away from a buy: quiet
-        ("E.KS", "sellshort", -1, 200, 10000.0, 98.0, 100.0),  # a sell into -2%
-        ("F.KS", "sell", -1, 200, 10000.0, 101.5, 100.0),      # up, for a sell: quiet
-        ("G.KS", "buy", 1, 200, 10000.0, 101.0, 100.0),        # exactly 1% is not more than 1%
-        ("H.KS", "buy", 1, 9000, NAN, 100.0, 100.0)]           # no IMBV: ignored
+# What the participation queries return: (sym, side, close_qty, imbv, push = % our price is beyond IMBP)
+PART = [("A.KS", "buy", 3000, 10000.0, 0.0),        # exactly 30%
+        ("B.KS", "buy", 2999, 10000.0, 0.0),        # 29.99%: quiet
+        ("C.KS", "buy", 200, 10000.0, 1.5),         # 2%, but priced 1.5% above IMBP
+        ("E.KS", "sellshort", 200, 10000.0, 2.0),   # a sell priced 2% below IMBP
+        ("G.KS", "buy", 200, 10000.0, 1.0),         # exactly 1% is not more than 1%
+        ("H.KS", "buy", 9000, NAN, 0.0)]            # no IMBV: ignored
 
 
 def _part(**extra) -> pd.DataFrame:
-    df = pd.DataFrame(PART, columns=["sym", "side", "sidesign", "close_qty", "imbv", "imbp", "last_px"])
-    return df.assign(date="2026-12-22", basket="B1", size=10000, **extra)
+    df = pd.DataFrame(PART, columns=["sym", "side", "close_qty", "imbv", "push"])
+    return df.assign(date="2026-12-22", basket="B1", size=10000, imbp=100.0, close_px=101.0, **extra)
 
 
 class Res:
@@ -68,7 +67,8 @@ def test_the_alerts_are_valid_and_run_only_from_their_schedule():
     for name in names:
         a = _alert(name)
         assert validate(a, CONNS, {}) == []
-        assert a.interval_secs == 0 and a.rearm.mode == "every_run"          # every breach of every run notifies
+        assert a.interval_secs == 0
+        assert a.rearm.mode == ("every_run" if name == "KR Rem Qty" else "delta")
         assert a.channels.gjallarhorn.enabled and a.channels.gjallarhorn.audience == []   # every trader
         q = _q(name)
         assert q.count("[") == q.count("]") and q.count("{") == q.count("}") and q.count("(") == q.count(")")
@@ -89,9 +89,10 @@ def test_off_limit_orders_are_left_out():
     # buy: ref above the limit; sell: ref below it; no limit (0) = market; no price at all = kept
     for name in ("KR Rem Qty", ORDER, BASKET):
         q = _q(name)
-        assert "ref_px:last_px^imbp" in q                                   # IMBP, else the last price
-        assert "where not (limit_price>0)&0<sidesign*ref_px-limit_price" in q
-        assert q.index("ref_px") < q.index("from workorder")
+        ref = "ref_px" if name == "KR Rem Qty" else "imbp"
+        off = f"not (limit_price>0)&0<sidesign*{ref}-limit_price"
+        assert off in q and q.index(off) < q.index("from workorder")
+    assert "ref_px:last_px^imbp" in _q("KR Rem Qty")                        # IMBP, else the last price
 
 
 def test_rem_qty_counts_close_work_orders_open_at_the_exchange_or_filled():
@@ -122,9 +123,9 @@ def test_rem_qty_is_quiet_when_every_order_is_covered():
 def test_participation_counts_close_work_orders_at_imbp_or_better():
     for name in (ORDER, BASKET):
         q = _q(name)
-        assert "where imbp>0, (price<=0)|0<=sidesign*price-imbp" in q       # price 0 = market
+        assert "where (price<=0)|0<=sidesign*price-imbp" in q and "where imbp>0, not" in q       # price 0 = market
         assert "close_qty:sum size" in q and "AVGMOC" not in q
-        assert "last_px:last lastprice by sym from target_oms" in q
+        assert "push:?[price>0;100*sidesign*(price-imbp)%imbp;0f]" in q and "target_oms" not in q
     assert "by date,basket,sym,side,sidesign from r" in _q(BASKET)
     assert " by date,basket" not in _q(ORDER)
 
@@ -150,13 +151,25 @@ def test_the_queries_are_laid_out_as_q_reads_them():
 
 
 def test_participation_flags_30_pct_of_imbv_or_a_1_pct_push():
-    frames = {ORDER: _part(id_target=1, trader="jdoe", limit_price=0.0, close_px=0.0), BASKET: _part(n_orders=2)}
+    frames = {ORDER: _part(id_target=1, trader="jdoe", limit_price=0.0), BASKET: _part(n_orders=2)}
     for name, df in frames.items():
         out = run_steps(_alert(name), Res(df), cache=StepCache(), day="2026-12-22")
         assert [o.error for o in out] == [None, None]
         hit = out[-1].df
         assert list(hit["sym"]) == ["A.KS", "C.KS", "E.KS"]
-        assert list(hit["pct_of_imbv"]) == [30.0, 2.0, 2.0] and list(hit["shift_pct"]) == [0.0, 1.5, -2.0]
+        assert list(hit["pct_of_imbv"]) == [30.0, 2.0, 2.0] and list(hit["push_pct"]) == [0.0, 1.5, 2.0]
+
+
+def test_only_new_lines_notify_and_each_day_starts_fresh():
+    for name in (ORDER, BASKET, LCR):
+        rearm = _alert(name).rearm
+        def seen(*rows):
+            return measure(rearm, pd.DataFrame(rows, columns=["date", "id_target", "basket", "sym", "side"]))
+        a, b = ("2026-12-22", 1, "B1", "A.KS", "buy"), ("2026-12-22", 2, "B1", "B.KS", "buy")
+        assert moves(rearm, seen(a), seen(a)) == []                         # the same line, a minute later
+        assert moves(rearm, seen(a, b), seen(a)) == []                      # one went away
+        assert len(moves(rearm, seen(a), seen(a, b))) == 1                  # a new one
+        assert len(moves(rearm, seen(a), seen(("2026-12-23",) + a[1:]))) == 1   # the same one, the next day
 
 
 def test_import_brings_the_alerts_and_their_schedules(store, engine, huginn):
