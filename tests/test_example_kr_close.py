@@ -134,6 +134,9 @@ def test_participation_counts_close_work_orders_at_imbp_or_better():
 def test_lcr_compares_the_close_price_with_the_limit_or_imbp():
     q = _q(LCR)
     assert "should_px:?[limit_price>0;limit_price;imbp]" in q
+    # only orders with an LCR sub-tag of 9012, by name or number; not SLCR= or CLCR=
+    assert 'any (v like "LCR=*")|v like "1529=*"' in q and "where haslcr each string fixmsg" in q
+    assert not any("haslcr" in _q(n) for n in ("KR Rem Qty", ORDER, BASKET))
     assert "where close_px>0, should_px>0, 0<sidesign*should_px-close_px" in q
     df = pd.DataFrame({"sym": ["A.KS"], "close_px": [106.0], "should_px": [110.0]})
     out = run_steps(_alert(LCR), Res(df), cache=StepCache(), day="d")
