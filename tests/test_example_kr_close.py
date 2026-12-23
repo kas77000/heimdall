@@ -78,7 +78,8 @@ def test_the_alerts_are_valid_and_run_only_from_their_schedule():
         assert "state=`activated" in q and "id_server" not in q
         assert '"9012=*"' in q and 'like "15=1"' in q                       # the sub-tag of 9012, exactly
         # the closing auction's figures: linked by sym, never the opening's, 0 = nothing yet
-        assert "cname in `IMBP`IMBV, sym in r`sym, time>=14:20:00.000, dvalue>0" in q and "`time xasc c" in q
+        if name != "KR Rem Qty":
+            assert "cname in `IMBP`IMBV, sym in r`sym, time>=14:20:00.000, dvalue>0" in q and "`time xasc c" in q
     sched = {s["alert"]: s for s in _bundle()["schedules"]}
     assert {n: s["cron"] for n, s in sched.items()} == {
         "KR Rem Qty": "20 14 * * 1-5", ORDER: "21-29 14 * * 1-5", BASKET: "21-29 14 * * 1-5", LCR: "21-29 14 * * 1-5"}
@@ -89,11 +90,13 @@ def test_the_alerts_are_valid_and_run_only_from_their_schedule():
 
 def test_off_limit_orders_are_left_out():
     # buy: ref above the limit; sell: ref below it; no limit (0) = market; no price at all = kept
-    for name in ("KR Rem Qty", ORDER, BASKET):
+    for name, ref in (("KR Rem Qty", "last_px"), (ORDER, "ref_px"), (BASKET, "ref_px")):
         q = _q(name)
-        assert "ref_px:last_px^imbp" in q                                   # IMBP, else the last price
-        assert "where not (limit_price>0)&0<sidesign*ref_px-limit_price" in q
-        assert q.index("ref_px") < q.index("from workorder")
+        off = f"where not (limit_price>0)&0<sidesign*{ref}-limit_price"
+        assert off in q and q.index(off) < q.index("from workorder")
+        assert ("ref_px:last_px^imbp" in q) == (ref == "ref_px")            # IMBP, else the last price
+    # what is left for the close is about our own orders: no auction figures
+    assert "IMB" not in _q("KR Rem Qty") and "target_column" not in _q("KR Rem Qty")
 
 
 def test_rem_qty_counts_close_work_orders_open_at_the_exchange_or_filled():
