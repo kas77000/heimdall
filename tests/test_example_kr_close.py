@@ -111,6 +111,7 @@ def test_rem_qty_counts_close_work_orders_open_at_the_exchange_or_filled():
     assert "where st in `transmitted`acked`leave`filled" in wo and "activated" not in wo
     assert "close_wo_qty:sum 0|size-0^make" in wo                          # what is left on them: fills are in make already
     assert "open:last open, leave:last leave" in q and "make,open,leave,remaining" in q
+    assert q.count("side,otype,algo,") == 2                                 # read from target, and shown
 
 
 def test_rem_qty_flags_what_the_close_work_orders_do_not_cover():
