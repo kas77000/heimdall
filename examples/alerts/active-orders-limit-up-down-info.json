@@ -5,7 +5,7 @@
   "alerts": [
     {
       "name": "Active orders at limit up/down (all markets)",
-      "description": "For information: every working order, in any market, whose stock is at its daily limit (B-PIPE MIN_LIMIT / MAX_LIMIT) AND that is marketable at that limit. At the limit: best bid at the limit up, best ask at the limit down, or the last trade at either. Marketable: a market order (otype = market, or no limit price), a buy whose limit price is at or above the limit price the stock is stuck at, or a sell (short sells included) whose limit price is at or below it. Both sides count: an unfavourable limit can still be marketable. Checked every hour, 08:00-18:00 Hong Kong time; it notifies when an order joins or leaves the list. Markets without daily limits (no MIN_LIMIT / MAX_LIMIT from B-PIPE) never appear. The limits are asked once per stock per day, only for stocks new since the last check; bid, ask and last price at every check.",
+      "description": "For information: every working order, in any market, whose stock is at its daily limit (B-PIPE MIN_LIMIT / MAX_LIMIT) AND that is marketable at that limit. At the limit: best bid at the limit up, or best ask at the limit down. The last trade is not used. Marketable: a market order (otype = market, or no limit price), a buy whose limit price is at or above the limit price the stock is stuck at, or a sell (short sells included) whose limit price is at or below it. Both sides count: an unfavourable limit can still be marketable. Checked every hour, 08:00-18:00 Hong Kong time; it notifies when an order joins or leaves the list. Markets without daily limits (no MIN_LIMIT / MAX_LIMIT from B-PIPE) never appear. The limits are asked once per stock per day, only for stocks new since the last check; bid and ask at every check.",
       "group": "Limits",
       "severity": "info",
       "enabled": false,
@@ -53,14 +53,13 @@
         {
           "kind": "bloomberg",
           "name": "prices",
-          "note": "Live bid, ask and last trade, at every check",
+          "note": "Live bid and ask, at every check",
           "connection": "bpipe",
           "operation": "snap",
           "securities": "{{orders.bbg}}",
           "fields": [
             "BID",
-            "ASK",
-            "LAST_PRICE"
+            "ASK"
           ]
         },
         {
@@ -81,7 +80,7 @@
         {
           "kind": "compute",
           "name": "at_limit",
-          "note": "Up: bid or last at MAX_LIMIT. Down: ask (above 0) or last at MIN_LIMIT. limit_px = the price the stock is stuck at. Kept only if marketable there: market order, buy priced at or above limit_px, sell priced at or below it",
+          "note": "Limit up: bid at MAX_LIMIT. Limit down: ask (above 0) at MIN_LIMIT. limit_px = the price the stock is stuck at. Kept only if marketable there: market order, buy priced at or above limit_px, sell priced at or below it",
           "source": "with_limits",
           "join_step": "prices",
           "join_how": "inner",
@@ -94,14 +93,14 @@
           "derive": [
             {
               "column": "limit",
-              "expr": "'UP' if (BID >= MAX_LIMIT or LAST_PRICE >= MAX_LIMIT) else 'DOWN'"
+              "expr": "'UP' if BID >= MAX_LIMIT else 'DOWN'"
             },
             {
               "column": "limit_px",
               "expr": "MAX_LIMIT if limit == 'UP' else MIN_LIMIT"
             }
           ],
-          "where": "(BID >= MAX_LIMIT or LAST_PRICE >= MAX_LIMIT or (ASK > 0 and ASK <= MIN_LIMIT) or LAST_PRICE <= MIN_LIMIT) and (otype == 'market' or isnull(limit_price) or limit_price <= 0 or (sidesign > 0 and limit_price >= limit_px) or (sidesign < 0 and limit_price <= limit_px))",
+          "where": "(BID >= MAX_LIMIT or (ASK > 0 and ASK <= MIN_LIMIT)) and (otype == 'market' or isnull(limit_price) or limit_price <= 0 or (sidesign > 0 and limit_price >= limit_px) or (sidesign < 0 and limit_price <= limit_px))",
           "keep": [
             "sym",
             "limit",

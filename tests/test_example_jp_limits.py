@@ -174,9 +174,10 @@ def test_the_info_alert_covers_every_market_and_every_activated_order():
              "bpipe": Connection(name="bpipe", kind="bloomberg", host="h", port=8194)}
     assert validate(info, conns, {}) == []
     assert "sidesign,otype,limit_price" in q                          # what the marketable test needs
-    # the Bloomberg steps and the join are the JP alert's, reading from "orders"
-    one = _alert().model_dump(mode="json")["steps"][1:4]
-    two = info.model_dump(mode="json")["steps"][1:4]
+    assert info.steps[2].fields == ["BID", "ASK"] and "LAST_PRICE" not in INFO.read_text(encoding="utf-8")
+    # the limits step and the join are the JP alert's, reading from "orders"
+    one = _alert().model_dump(mode="json")["steps"][1:4:2]
+    two = info.model_dump(mode="json")["steps"][1:4:2]
     assert json.dumps(two).replace("orders.", "jp_orders.").replace('"orders"', '"jp_orders"') == json.dumps(one)
 
 
@@ -240,3 +241,22 @@ def test_stocks_without_both_limits_are_dropped_before_the_prices_are_judged(mon
         with_limits = out[3].df
         assert not with_limits["sym"].str.endswith(".HK").any()
         assert with_limits["MIN_LIMIT"].notna().all() and with_limits["MAX_LIMIT"].notna().all()
+
+
+def test_the_info_alert_ignores_a_last_trade_at_the_limit():
+    """Traded at the limit, but the bid and ask have moved away: not limit up or down any more."""
+    class Quotes(Bpipe):
+        def fetch(self, operation, securities, fields, overrides=None):
+            quote = {"7203": (3480.0, 3490.0, 3500.0),       # last at the limit up, bid below it
+                     "9984": (8010.0, 8020.0, 8000.0),       # last at the limit down, ask above it
+                     "6758": (4000.0, None, 3990.0)}         # bid at the limit up, last below it
+            out = super().fetch(operation, securities, fields, overrides)
+            for i, f in enumerate(("BID", "ASK", "LAST_PRICE")):
+                if f in out:
+                    out[f] = [quote[s.split()[0]][i] for s in out["security"]]
+            return out
+    res = Res(ORDERS.assign(sidesign=[1, -1, 1], otype="market", limit_price=0.0))
+    res.bbg = Quotes()
+    out = run_steps(_info(), res, cache=StepCache(), day="d")
+    assert [o.error for o in out] == [None] * 5
+    assert list(out[-1].df["sym"]) == ["6758.JP"] and list(out[-1].df["limit"]) == ["UP"]
