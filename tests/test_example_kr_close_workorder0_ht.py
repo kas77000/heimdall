@@ -1,0 +1,66 @@
+"""examples/alerts/kr-close-workorder0-ht-test.json: the workorder0 Participation alerts replayed on history."""
+import json
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from heimdall.core.chain import StepCache, run_steps, validate
+from heimdall.core.models import Alert, Connection
+
+DIR = Path(__file__).parents[1] / "examples"
+TESTS = json.loads((DIR / "alerts" / "kr-close-workorder0-ht-test.json").read_text(encoding="utf-8"))["alerts"]
+LIVE = {a["name"]: a for a in json.loads((DIR / "alerts" / "kr-close-workorder0.json").read_text(encoding="utf-8"))["alerts"]}
+CONNS = {n: Connection(name=n, kind="kdb", host="h", port=1) for n in ("OMS HT", "QATT HT")}
+
+
+@pytest.mark.parametrize("raw", TESTS, ids=lambda a: a["name"])
+def test_same_rule_on_history_and_nothing_is_sent(raw):
+    live = LIVE[raw["name"].removeprefix("TEST HT - ")]
+    a = Alert.model_validate(raw)
+    assert validate(a, CONNS, {}) == [] and not a.enabled and not a.channels.gjallarhorn.enabled
+    assert raw["steps"][-1] == live["steps"][-1]
+    q, was = raw["steps"][3]["raw_q"], live["steps"][2]["raw_q"]
+    start = "  p:update firm:"                                      # from the price on, word for word the live query
+    assert q[q.index(start):q.rindex("}[")] == was[was.index(start):was.rindex("}[")]
+    for s in raw["steps"][:-1]:
+        q = s["raw_q"]
+        assert ".z.D" not in q and "string fixmsg" not in q
+        for x, y in ("()", "[]", "{}"):
+            assert q.count(x) == q.count(y)
+        assert all(line.startswith(" ") for line in q.split("\n")[1:])
+        for part in " ".join(q.split()).split(" from ")[1:]:
+            if part.split()[0] in ("target", "target_state", "target_oms", "target_column", "workorder0", "qatt"):
+                where = part.split(" where ")[1].split(";")[0]
+                assert where.startswith("date=d, ") and "<=tm" in where
+
+
+def test_the_day_and_time_are_set_once_and_reach_every_step():
+    asked = []
+
+    class Conn:
+        def __init__(self, name):
+            self.name = name
+
+        def query(self, q):
+            asked.append((self.name, q))
+            if "enlist `int$d" in q:
+                return pd.DataFrame({"d": pd.Series([9858], dtype="int32"), "tm": pd.Series([52140000], dtype="int32")})
+            if "select distinct sym" in q:
+                return pd.DataFrame({"sym": ["A.KS"]})
+            if self.name == "QATT HT":
+                return pd.DataFrame({"sym": ["A.KS"], "qatt_px": [100.0]})
+            return pd.DataFrame({"date": ["d"], "basket": ["B"], "sym": ["A.KS"], "side": ["buy"], "sidesign": [1], "n_orders": [2],
+                                 "size": [100], "close_qty": [40], "imbv": [100.0], "imbp": [100.0], "last_px": [100.0]})
+
+    class Res:
+        kdb = staticmethod(Conn)
+    out = run_steps(Alert.model_validate(TESTS[1]), Res(), cache=StepCache(), day="d")
+    assert [o.error for o in out] == [None] * 5 and len(out[-1].df) == 1
+    assert [n for n, _ in asked] == ["OMS HT", "OMS HT", "QATT HT", "OMS HT"]
+    assert all('}["d"$9858;"t"$52140000' in q for _, q in asked[1:])
+
+
+def test_they_import_with_their_connection(store, engine, huginn):
+    assert huginn.post("/import", json.loads((DIR / "connections" / "qatt-ht.json").read_text(encoding="utf-8")))["connections"] == ["QATT HT"]
+    assert len(huginn.post("/import", {"alerts": TESTS})["alerts"]) == 2

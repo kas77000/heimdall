@@ -1,0 +1,14 @@
+{
+  "connections": [
+    {
+      "name": "QATT HT",
+      "kind": "kdb",
+      "host": "CHANGEME",
+      "port": 5011,
+      "description": "Historical market data (qatt). Replace CHANGEME and the port with your historical qatt server"
+    }
+  ],
+  "scripts": [],
+  "alerts": [],
+  "schedules": []
+}
