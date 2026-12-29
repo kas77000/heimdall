@@ -1,0 +1,14 @@
+{
+  "connections": [
+    {
+      "name": "QATT RT",
+      "kind": "kdb",
+      "host": "CHANGEME",
+      "port": 5013,
+      "description": "Live market data (qatt). Replace CHANGEME and the port with your real-time qatt server"
+    }
+  ],
+  "scripts": [],
+  "alerts": [],
+  "schedules": []
+}
