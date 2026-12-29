@@ -5,7 +5,7 @@
   "alerts": [
     {
       "name": "Active orders at limit up/down (all markets)",
-      "description": "For information: every working order, in any market, whose stock is at its daily limit (B-PIPE MIN_LIMIT / MAX_LIMIT) AND that is marketable at that limit. At the limit: best bid at the limit up, or best ask at the limit down. The last trade is not used. Marketable: a market order (otype = market, or no limit price), a buy whose limit price is at or above the limit price the stock is stuck at, or a sell (short sells included) whose limit price is at or below it. Both sides count: an unfavourable limit can still be marketable. Checked every hour, 08:00-18:00 Hong Kong time; it notifies when an order joins or leaves the list. Markets without daily limits (no MIN_LIMIT / MAX_LIMIT from B-PIPE) never appear. The limits are asked once per stock per day, only for stocks new since the last check; bid and ask at every check.",
+      "description": "For information: every working order, in any market, whose stock is at its daily limit (B-PIPE MIN_LIMIT / MAX_LIMIT) AND that is marketable at that limit. At the limit: best bid at the limit up, or best ask at the limit down. The last trade is not used. Marketable: a market order (otype = market, or no limit price), a buy whose limit price is at or above the limit price the stock is stuck at, or a sell (short sells included) whose limit price is at or below it. Both sides count: an unfavourable limit can still be marketable. Checked every hour, 08:00-18:00 Hong Kong time; it notifies when an order joins or leaves the list. Markets without daily limits (no MIN_LIMIT / MAX_LIMIT from B-PIPE) never appear. The limits, bid and ask are all asked again at every check.",
       "group": "Limits",
       "severity": "info",
       "enabled": false,
@@ -40,7 +40,7 @@
         {
           "kind": "bloomberg",
           "name": "limits",
-          "note": "Daily price limits: asked once per stock per day, only for stocks not seen yet today",
+          "note": "Daily price limits, asked again at every check",
           "connection": "bpipe",
           "operation": "bdp",
           "securities": "{{orders.bbg}}",
@@ -48,7 +48,7 @@
             "MIN_LIMIT",
             "MAX_LIMIT"
           ],
-          "keep_for": "day"
+          "keep_for": ""
         },
         {
           "kind": "bloomberg",

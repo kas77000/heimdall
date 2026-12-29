@@ -175,9 +175,10 @@ def test_the_info_alert_covers_every_market_and_every_activated_order():
     assert validate(info, conns, {}) == []
     assert "sidesign,otype,limit_price" in q                          # what the marketable test needs
     assert info.steps[2].fields == ["BID", "ASK"] and "LAST_PRICE" not in INFO.read_text(encoding="utf-8")
-    # the limits step and the join are the JP alert's, reading from "orders"
-    one = _alert().model_dump(mode="json")["steps"][1:4:2]
-    two = info.model_dump(mode="json")["steps"][1:4:2]
+    assert info.steps[1].fields == ["MIN_LIMIT", "MAX_LIMIT"] and info.steps[1].keep_for == ""
+    # the join is the JP alert's, reading from "orders"
+    one = _alert().model_dump(mode="json")["steps"][3]
+    two = info.model_dump(mode="json")["steps"][3]
     assert json.dumps(two).replace("orders.", "jp_orders.").replace('"orders"', '"jp_orders"') == json.dumps(one)
 
 
@@ -260,3 +261,13 @@ def test_the_info_alert_ignores_a_last_trade_at_the_limit():
     out = run_steps(_info(), res, cache=StepCache(), day="d")
     assert [o.error for o in out] == [None] * 5
     assert list(out[-1].df["sym"]) == ["6758.JP"] and list(out[-1].df["limit"]) == ["UP"]
+
+
+def test_the_info_alert_asks_the_limits_again_at_every_check(monkeypatch):
+    """Yesterday's limits at the first check must not last the day."""
+    res, cache = Res(ORDERS.assign(sidesign=[1, -1, 1], otype="market", limit_price=0.0)), StepCache()
+    first = run_steps(_info(), res, cache=cache, day="d")
+    monkeypatch.setitem(LIMITS, "6758", (3000.0, 3500.0))    # its bid is 3500
+    second = run_steps(_info(), res, cache=cache, day="d")
+    assert [op for op, _ in res.bbg.asked] == ["bdp", "snap", "bdp", "snap"]
+    assert "6758.JP" not in set(first[-1].df["sym"]) and "6758.JP" in set(second[-1].df["sym"])
