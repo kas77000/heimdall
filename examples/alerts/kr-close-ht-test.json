@@ -1,0 +1,223 @@
+{
+  "connections": [],
+  "scripts": [],
+  "alerts": [
+    {
+      "name": "TEST HT - KR Rem Qty",
+      "description": "TEST on history (OMS HT): what KR Rem Qty would have shown on a past day at a given time. Change the day and time on the last line of the q. No pop-up, no mail, no schedule. Work orders open at that time = sent by then and finished later, since a workorder row is written when the work order finishes.",
+      "group": "Close",
+      "severity": "info",
+      "enabled": false,
+      "interval_secs": 0,
+      "once_a_day": false,
+      "steps": [
+        {
+          "kind": "kdb",
+          "name": "orders",
+          "connection": "OMS HT",
+          "mode": "raw",
+          "raw_q": "{[d;tm]\n  t:select date,id_target,basket,trader,sym,side,otype,algo,sidesign,size,limit_price,fixmsg\n    from target\n    where date=d, time<=tm, sym like \"*.KS\", fixmsg like \"*15=1*\";\n  t:update fixmsg:{$[10h=type x;x;string x]} each fixmsg from t;\n  inclose:{\n    s:\";\" vs x;\n    v:(enlist \"\"),raze {\"^\" vs 5_x} each s where s like \"9012=*\";\n    any v like \"15=1\"};\n  t:select from t where inclose each fixmsg;\n  ids:exec distinct id_target from t;\n  s:select date,time,id_target,state,make,leave\n    from target_state\n    where date=d, id_target in ids, time<=tm;\n  s:select state:last state, make:last make, leave:last leave\n    by date,id_target\n    from `time xasc s;\n  r:select from (t lj s) where state=`activated;\n  r:update make:0^make, remaining:size-0^make from r;\n  p:select time,sym,lastprice\n    from target_oms\n    where date=d, id_target in ids, time<=tm, lastprice>0;\n  r:r lj select last_px:last lastprice by sym from `time xasc p;\n  r:select from r where not (limit_price>0)&0<sidesign*last_px-limit_price;\n  w:select date,id_target,id_work,size,make,price,state,t_transmit,t_close\n    from workorder\n    where date=d, id_target in r`id_target, (upper string venue) like \"*CLOSE*\";\n  w:select size:last size, make:last make, price:last price, state:last state,\n      t_transmit:last t_transmit, t_close:last t_close\n    by date,id_target,id_work\n    from `t_close xasc w;\n  w:update st:`$first each \":\" vs/: string state from w;\n  w:update live:(not null t_transmit)&(t_transmit<=tm)&t_close>tm from w;\n  w:select from w where live|(st=`filled)&t_close<=tm;\n  w:select close_wo_count:count i, close_wo_qty:sum 0|size-(0^make)*not live\n    by date,id_target\n    from w;\n  r:update close_wo_count:0^close_wo_count, close_wo_qty:0^close_wo_qty from r lj w;\n  select date,id_target,basket,trader,sym,side,otype,algo,size,make,leave,remaining,\n      close_wo_count,close_wo_qty,shortfall:remaining-close_wo_qty\n    from r\n }[2026.12.28;14:20:00.000]",
+          "note": "History as of a day and time: change them on the last line"
+        },
+        {
+          "kind": "compute",
+          "name": "short",
+          "source": "orders",
+          "where": "shortfall > 0",
+          "note": "Orders whose remaining quantity is not covered by close work orders"
+        }
+      ],
+      "condition": {
+        "type": "has_rows",
+        "step": "short"
+      },
+      "rearm": {
+        "mode": "every_run"
+      },
+      "channels": {
+        "gjallarhorn": {
+          "enabled": false,
+          "audience": []
+        }
+      },
+      "tags": [
+        "test",
+        "korea"
+      ]
+    },
+    {
+      "name": "TEST HT - KR Close Participation (by order)",
+      "description": "TEST on history (OMS HT): what KR Close Participation (by order) would have shown on a past day at a given time. Change the day and time on the last line of the q. No pop-up, no mail, no schedule. Work orders open at that time = sent by then and finished later, since a workorder row is written when the work order finishes.",
+      "group": "Close",
+      "severity": "info",
+      "enabled": false,
+      "interval_secs": 0,
+      "once_a_day": false,
+      "steps": [
+        {
+          "kind": "kdb",
+          "name": "orders",
+          "connection": "OMS HT",
+          "mode": "raw",
+          "raw_q": "{[d;tm]\n  t:select date,id_target,basket,trader,sym,side,otype,algo,sidesign,size,limit_price,fixmsg\n    from target\n    where date=d, time<=tm, sym like \"*.KS\", fixmsg like \"*15=1*\";\n  t:update fixmsg:{$[10h=type x;x;string x]} each fixmsg from t;\n  inclose:{\n    s:\";\" vs x;\n    v:(enlist \"\"),raze {\"^\" vs 5_x} each s where s like \"9012=*\";\n    any v like \"15=1\"};\n  t:select from t where inclose each fixmsg;\n  ids:exec distinct id_target from t;\n  s:select date,time,id_target,state,make,leave\n    from target_state\n    where date=d, id_target in ids, time<=tm;\n  s:select state:last state, make:last make, leave:last leave\n    by date,id_target\n    from `time xasc s;\n  r:select from (t lj s) where state=`activated;\n  r:update make:0^make, remaining:size-0^make from r;\n  c:select time,sym,cname,dvalue\n    from target_column\n    where date=d, cname in `IMBP`IMBV, sym in r`sym, time>=14:20:00.000, time<=tm, dvalue>0;\n  c:`time xasc c;\n  r:r lj select imbp:last dvalue by sym from c where cname=`IMBP;\n  r:r lj select imbv:last dvalue by sym from c where cname=`IMBV;\n  p:select time,sym,lastprice\n    from target_oms\n    where date=d, id_target in ids, time<=tm, lastprice>0;\n  r:r lj select last_px:last lastprice by sym from `time xasc p;\n  r:update ref_px:last_px^imbp from r;\n  r:select from r where not (limit_price>0)&0<sidesign*ref_px-limit_price;\n  w:select date,id_target,id_work,size,make,price,state,t_transmit,t_close\n    from workorder\n    where date=d, id_target in r`id_target, (upper string venue) like \"*CLOSE*\";\n  w:select size:last size, make:last make, price:last price, state:last state,\n      t_transmit:last t_transmit, t_close:last t_close\n    by date,id_target,id_work\n    from `t_close xasc w;\n  w:update st:`$first each \":\" vs/: string state from w;\n  w:update live:(not null t_transmit)&(t_transmit<=tm)&t_close>tm from w;\n  w:select from w where live|(st=`filled)&t_close<=tm;\n  w:(0!w) lj `date`id_target xkey select date,id_target,sidesign,imbp from r;\n  w:select from w where imbp>0, (price<=0)|0<=sidesign*price-imbp;\n  w:select close_qty:sum size, close_px:last price\n    by date,id_target\n    from w;\n  r:select from (r lj w) where close_qty>0;\n  select date,id_target,basket,trader,sym,side,sidesign,size,limit_price,\n      close_qty,close_px,imbv,imbp,last_px\n    from r\n }[2026.12.28;14:29:00.000]",
+          "note": "History as of a day and time: change them on the last line"
+        },
+        {
+          "kind": "compute",
+          "name": "breach",
+          "source": "orders",
+          "derive": [
+            {
+              "column": "pct_of_imbv",
+              "expr": "round(close_qty / imbv * 100, 2)"
+            },
+            {
+              "column": "shift_pct",
+              "expr": "round((imbp / last_px - 1) * 100, 2)"
+            }
+          ],
+          "where": "round(close_qty / imbv * 100, 6) >= 30 or round(sidesign * (imbp / last_px - 1) * 100, 6) > 1",
+          "keep": [
+            "date",
+            "id_target",
+            "basket",
+            "trader",
+            "sym",
+            "side",
+            "size",
+            "limit_price",
+            "close_qty",
+            "close_px",
+            "imbv",
+            "pct_of_imbv",
+            "imbp",
+            "last_px",
+            "shift_pct"
+          ],
+          "note": "30% of IMBV or more, or IMBP more than 1% from last in the direction of our side"
+        }
+      ],
+      "condition": {
+        "type": "has_rows",
+        "step": "breach"
+      },
+      "rearm": {
+        "mode": "every_run"
+      },
+      "channels": {
+        "gjallarhorn": {
+          "enabled": false,
+          "audience": []
+        }
+      },
+      "tags": [
+        "test",
+        "korea"
+      ]
+    },
+    {
+      "name": "TEST HT - KR Close Participation (by basket)",
+      "description": "TEST on history (OMS HT): what KR Close Participation (by basket) would have shown on a past day at a given time. Change the day and time on the last line of the q. No pop-up, no mail, no schedule. Work orders open at that time = sent by then and finished later, since a workorder row is written when the work order finishes.",
+      "group": "Close",
+      "severity": "info",
+      "enabled": false,
+      "interval_secs": 0,
+      "once_a_day": false,
+      "steps": [
+        {
+          "kind": "kdb",
+          "name": "baskets",
+          "connection": "OMS HT",
+          "mode": "raw",
+          "raw_q": "{[d;tm]\n  t:select date,id_target,basket,trader,sym,side,otype,algo,sidesign,size,limit_price,fixmsg\n    from target\n    where date=d, time<=tm, sym like \"*.KS\", fixmsg like \"*15=1*\";\n  t:update fixmsg:{$[10h=type x;x;string x]} each fixmsg from t;\n  inclose:{\n    s:\";\" vs x;\n    v:(enlist \"\"),raze {\"^\" vs 5_x} each s where s like \"9012=*\";\n    any v like \"15=1\"};\n  t:select from t where inclose each fixmsg;\n  ids:exec distinct id_target from t;\n  s:select date,time,id_target,state,make,leave\n    from target_state\n    where date=d, id_target in ids, time<=tm;\n  s:select state:last state, make:last make, leave:last leave\n    by date,id_target\n    from `time xasc s;\n  r:select from (t lj s) where state=`activated;\n  r:update make:0^make, remaining:size-0^make from r;\n  c:select time,sym,cname,dvalue\n    from target_column\n    where date=d, cname in `IMBP`IMBV, sym in r`sym, time>=14:20:00.000, time<=tm, dvalue>0;\n  c:`time xasc c;\n  r:r lj select imbp:last dvalue by sym from c where cname=`IMBP;\n  r:r lj select imbv:last dvalue by sym from c where cname=`IMBV;\n  p:select time,sym,lastprice\n    from target_oms\n    where date=d, id_target in ids, time<=tm, lastprice>0;\n  r:r lj select last_px:last lastprice by sym from `time xasc p;\n  r:update ref_px:last_px^imbp from r;\n  r:select from r where not (limit_price>0)&0<sidesign*ref_px-limit_price;\n  w:select date,id_target,id_work,size,make,price,state,t_transmit,t_close\n    from workorder\n    where date=d, id_target in r`id_target, (upper string venue) like \"*CLOSE*\";\n  w:select size:last size, make:last make, price:last price, state:last state,\n      t_transmit:last t_transmit, t_close:last t_close\n    by date,id_target,id_work\n    from `t_close xasc w;\n  w:update st:`$first each \":\" vs/: string state from w;\n  w:update live:(not null t_transmit)&(t_transmit<=tm)&t_close>tm from w;\n  w:select from w where live|(st=`filled)&t_close<=tm;\n  w:(0!w) lj `date`id_target xkey select date,id_target,sidesign,imbp from r;\n  w:select from w where imbp>0, (price<=0)|0<=sidesign*price-imbp;\n  w:select close_qty:sum size, close_px:last price\n    by date,id_target\n    from w;\n  r:select from (r lj w) where close_qty>0;\n  0!select n_orders:count i, size:sum size, close_qty:sum close_qty,\n      imbv:first imbv, imbp:first imbp, last_px:first last_px\n    by date,basket,sym,side,sidesign\n    from r\n }[2026.12.28;14:29:00.000]",
+          "note": "History as of a day and time: change them on the last line"
+        },
+        {
+          "kind": "compute",
+          "name": "breach",
+          "source": "baskets",
+          "derive": [
+            {
+              "column": "pct_of_imbv",
+              "expr": "round(close_qty / imbv * 100, 2)"
+            },
+            {
+              "column": "shift_pct",
+              "expr": "round((imbp / last_px - 1) * 100, 2)"
+            }
+          ],
+          "where": "round(close_qty / imbv * 100, 6) >= 30 or round(sidesign * (imbp / last_px - 1) * 100, 6) > 1",
+          "keep": [
+            "date",
+            "basket",
+            "sym",
+            "side",
+            "n_orders",
+            "size",
+            "close_qty",
+            "imbv",
+            "pct_of_imbv",
+            "imbp",
+            "last_px",
+            "shift_pct"
+          ],
+          "note": "30% of IMBV or more, or IMBP more than 1% from last in the direction of our side"
+        }
+      ],
+      "condition": {
+        "type": "has_rows",
+        "step": "breach"
+      },
+      "rearm": {
+        "mode": "every_run"
+      },
+      "channels": {
+        "gjallarhorn": {
+          "enabled": false,
+          "audience": []
+        }
+      },
+      "tags": [
+        "test",
+        "korea"
+      ]
+    },
+    {
+      "name": "TEST HT - KR Close LCR",
+      "description": "TEST on history (OMS HT): what KR Close LCR would have shown on a past day at a given time. Change the day and time on the last line of the q. No pop-up, no mail, no schedule. Work orders open at that time = sent by then and finished later, since a workorder row is written when the work order finishes.",
+      "group": "Close",
+      "severity": "info",
+      "enabled": false,
+      "interval_secs": 0,
+      "once_a_day": false,
+      "steps": [
+        {
+          "kind": "kdb",
+          "name": "passive",
+          "connection": "OMS HT",
+          "mode": "raw",
+          "raw_q": "{[d;tm]\n  t:select date,id_target,basket,trader,sym,side,otype,algo,sidesign,size,limit_price,fixmsg\n    from target\n    where date=d, time<=tm, sym like \"*.KS\", fixmsg like \"*15=1*\";\n  t:update fixmsg:{$[10h=type x;x;string x]} each fixmsg from t;\n  inclose:{\n    s:\";\" vs x;\n    v:(enlist \"\"),raze {\"^\" vs 5_x} each s where s like \"9012=*\";\n    any v like \"15=1\"};\n  t:select from t where inclose each fixmsg;\n  haslcr:{\n    s:\";\" vs x;\n    v:(enlist \"\"),raze {\"^\" vs 5_x} each s where s like \"9012=*\";\n    any (v like \"LCR=*\")|v like \"1529=*\"};\n  t:select from t where haslcr each fixmsg;\n  ids:exec distinct id_target from t;\n  s:select date,time,id_target,state,make,leave\n    from target_state\n    where date=d, id_target in ids, time<=tm;\n  s:select state:last state, make:last make, leave:last leave\n    by date,id_target\n    from `time xasc s;\n  r:select from (t lj s) where state=`activated;\n  r:update make:0^make, remaining:size-0^make from r;\n  c:select time,sym,cname,dvalue\n    from target_column\n    where date=d, cname in `IMBP`IMBV, sym in r`sym, time>=14:20:00.000, time<=tm, dvalue>0;\n  c:`time xasc c;\n  r:r lj select imbp:last dvalue by sym from c where cname=`IMBP;\n  w:select date,id_target,id_work,size,make,price,state,t_transmit,t_close\n    from workorder\n    where date=d, id_target in r`id_target, (upper string venue) like \"*CLOSE*\";\n  w:select size:last size, make:last make, price:last price, state:last state,\n      t_transmit:last t_transmit, t_close:last t_close\n    by date,id_target,id_work\n    from `t_close xasc w;\n  w:update st:`$first each \":\" vs/: string state from w;\n  w:update live:(not null t_transmit)&(t_transmit<=tm)&t_close>tm from w;\n  w:select from w where live|(st=`filled)&t_close<=tm;\n  w:select date,id_target,id_work,close_qty:size,close_px:price from 0!w;\n  r:ej[`date`id_target;select date,id_target,basket,trader,sym,side,sidesign,limit_price,imbp from r;w];\n  r:update versus:?[limit_price>0;`limit;`IMBP], should_px:?[limit_price>0;limit_price;imbp] from r;\n  select date,id_target,id_work,basket,trader,sym,side,close_qty,close_px,versus,should_px,\n      limit_price,imbp\n    from r\n    where close_px>0, should_px>0, 0<sidesign*should_px-close_px\n }[2026.12.28;14:29:00.000]",
+          "note": "History as of a day and time: change them on the last line"
+        }
+      ],
+      "condition": {
+        "type": "has_rows",
+        "step": "passive"
+      },
+      "rearm": {
+        "mode": "every_run"
+      },
+      "channels": {
+        "gjallarhorn": {
+          "enabled": false,
+          "audience": []
+        }
+      },
+      "tags": [
+        "test",
+        "korea"
+      ]
+    }
+  ],
+  "schedules": []
+}
