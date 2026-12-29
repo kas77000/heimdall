@@ -13,7 +13,7 @@ NEW = json.loads((DIR / "kr-close-workorder0.json").read_text(encoding="utf-8"))
 LIVE = {a["name"]: a for a in json.loads((DIR / "kr-close.json").read_text(encoding="utf-8"))["alerts"]}
 CONNS = {n: Connection(name=n, kind="kdb", host="h", port=1) for n in ("OMS RT", "QATT RT")}
 SUFFIX = " (workorder0)"
-REM, ORDER, BASKET = NEW["alerts"]
+REM, ORDER, BASKET, LCR = NEW["alerts"]
 
 
 def flat(alert, step):
@@ -22,13 +22,13 @@ def flat(alert, step):
 
 
 def test_same_rules_as_the_first_versions():
-    assert [a["name"] for a in NEW["alerts"]] == [n + SUFFIX for n in LIVE if n != "KR Close LCR"]
+    assert [a["name"] for a in NEW["alerts"]] == [n + SUFFIX for n in LIVE]
     for a in NEW["alerts"]:
         assert validate(Alert.model_validate(a), CONNS, {}) == [] and not a["enabled"]
         old = LIVE[a["name"].removesuffix(SUFFIX)]
         for k in ("condition", "rearm", "severity", "channels"):
             assert a[k] == old[k]
-        if a is not REM:
+        if a in (ORDER, BASKET):
             assert a["steps"][-1] == old["steps"][-1]
         for s in a["steps"]:
             q = s.get("raw_q", "")
@@ -92,7 +92,7 @@ def test_the_steps_feed_each_other(quotes):
 def test_it_imports_beside_the_first_versions(store, engine, huginn):
     huginn.post("/import", json.loads((DIR / "kr-close.json").read_text(encoding="utf-8")))
     report = huginn.post("/import", NEW)
-    assert len(report["alerts"]) == 3 and report["schedules"] == 3 and report["skipped"] == []
+    assert len(report["alerts"]) == 4 and report["schedules"] == 4 and report["skipped"] == []
 
 
 def test_the_qatt_connection_imports_under_the_name_the_alerts_use(store, engine, huginn):
@@ -100,3 +100,15 @@ def test_the_qatt_connection_imports_under_the_name_the_alerts_use(store, engine
     assert huginn.post("/import", bundle)["connections"] == ["QATT RT"]
     assert ORDER["steps"][1]["connection"] == BASKET["steps"][1]["connection"] == "QATT RT"
     assert store.connection("QATT RT").kind == "kdb"
+
+
+def test_lcr_judges_the_same_close_price_against_the_limit_or_imbp():
+    q = flat(LCR, "passive")
+    price = flat(ORDER, "orders")
+    start, end = "p:select date,id_target,id_work,price,pricefirm", "close_qty:0^leave_close from r;"
+    assert q[q.index(start):q.index(end)] == price[price.index(start):price.index(end)]   # one way to price an order
+    assert "t:select from t where not null lcr;" in q                                     # only orders with the tag
+    assert "should_px:?[limit_price>0;limit_price;imbp]" in q
+    assert "where close_qty>0, close_px>0, should_px>0, 0<sidesign*should_px-close_px" in q
+    assert "ref_px" not in q and "from workorder " not in q                               # off-limit orders are kept
+    assert LCR["steps"][:2] == ORDER["steps"][:2]

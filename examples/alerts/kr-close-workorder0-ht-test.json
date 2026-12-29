@@ -188,6 +188,67 @@
         "korea",
         "workorder0"
       ]
+    },
+    {
+      "name": "TEST HT - KR Close LCR (workorder0)",
+      "description": "TEST on history (OMS HT and QATT HT): what the alert would have shown on the day and time set in the asof step. No pop-up, no mail, no schedule.",
+      "group": "Close",
+      "severity": "info",
+      "enabled": false,
+      "interval_secs": 0,
+      "once_a_day": false,
+      "steps": [
+        {
+          "kind": "kdb",
+          "name": "asof",
+          "connection": "OMS HT",
+          "mode": "raw",
+          "raw_q": "{[d;tm]\n  ([] d:enlist `int$d; tm:enlist `int$tm)\n }[2026.12.28;14:29:00.000]",
+          "note": "The day and time to replay: change them here only (shown as numbers in the result)"
+        },
+        {
+          "kind": "kdb",
+          "name": "market_syms",
+          "connection": "OMS HT",
+          "mode": "raw",
+          "raw_q": "{[d;tm]\n  select distinct sym\n    from target\n    where date=d, time<=tm, sym like \"*.KS\", fixmsg like \"*15=1*\",\n      (fixmsg like \"*LCR=*\")|fixmsg like \"*1529=*\", 0>=0^limit_price\n }[\"d\"${{asof.d[0]}};\"t\"${{asof.tm[0]}}]",
+          "note": "Stocks with a market order that has an LCR: the only ones needing a qatt price"
+        },
+        {
+          "kind": "kdb",
+          "name": "quotes",
+          "connection": "QATT HT",
+          "mode": "raw",
+          "raw_q": "{[d;tm;syms]\n  0!select qatt_px:last lastPrice\n    by sym\n    from qatt\n    where date=d, sym in syms, time<=tm, lastPrice>0\n }[\"d\"${{asof.d[0]}};\"t\"${{asof.tm[0]}};{{market_syms.sym}}]",
+          "note": "Their last price at that time. Choose your historical qatt connection here"
+        },
+        {
+          "kind": "kdb",
+          "name": "passive",
+          "connection": "OMS HT",
+          "mode": "raw",
+          "raw_q": "{[d;tm;quotes]\n  t:select date,id_target,basket,trader,sym,side,sidesign,size,limit_price,fixmsg\n    from target\n    where date=d, time<=tm, sym like \"*.KS\", fixmsg like \"*15=1*\";\n  t:update fixmsg:{$[10h=type x;x;string x]} each fixmsg from t;\n  inclose:{\n    s:\";\" vs x;\n    v:(enlist \"\"),raze {\"^\" vs 5_x} each s where s like \"9012=*\";\n    any v like \"15=1\"};\n  t:select from t where inclose each fixmsg;\n  lcrv:{\n    s:\";\" vs x;\n    v:(enlist \"\"),raze {\"^\" vs 5_x} each s where s like \"9012=*\";\n    v:v where (v like \"LCR=*\")|v like \"1529=*\";\n    $[count v;\"F\"$first \",\" vs last \"=\" vs last v;0n]};\n  t:update lcr:lcrv each fixmsg from t;\n  t:select from t where not null lcr;\n  ids:exec distinct id_target from t;\n  s:select date,time,id_target,state,make,leave_close\n    from target_state\n    where date=d, id_target in ids, time<=tm;\n  s:select state:last state, make:last make, leave_close:last leave_close\n    by date,id_target\n    from `time xasc s;\n  r:select from (t lj s) where state=`activated;\n  r:update make:0^make, remaining:size-0^make from r;\n  c:select time,sym,cname,dvalue\n    from target_column\n    where date=d, cname in `IMBP`IMBV, sym in r`sym, time>=14:20:00.000, time<=tm, dvalue>0;\n  c:`time xasc c;\n  r:r lj select imbp:last dvalue by sym from c where cname=`IMBP;\n  l:select time,sym,lastprice\n    from target_oms\n    where date=d, id_target in ids, time<=tm, lastprice>0;\n  r:r lj select last_px:last lastprice by sym from `time xasc l;\n  p:select date,id_target,id_work,price,pricefirm\n    from workorder0\n    where date=d, id_target in r`id_target, (upper string venue) like \"*CLOSE*\", t_gen<=tm, price>0;\n  p:update firm:((string pricefirm) like \"1*\")|(string pricefirm) like \"t*\" from p;\n  p:select wo_px:last price\n    by date,id_target\n    from `firm`id_work xasc p;\n  r:(r lj p) lj `sym xkey quotes;\n  r:update qatt_px:last_px^qatt_px from r;\n  r:update mkt_px:?[lcr>0;qatt_px*1+sidesign*lcr;0f] from r;\n  r:update close_px:?[limit_price>0;limit_price^wo_px;mkt_px], close_qty:0^leave_close from r;\n  r:update versus:?[limit_price>0;`limit;`IMBP], should_px:?[limit_price>0;limit_price;imbp] from r;\n  select date,id_target,basket,trader,sym,side,close_qty,close_px,versus,should_px,\n      limit_price,imbp\n    from r\n    where close_qty>0, close_px>0, should_px>0, 0<sidesign*should_px-close_px\n }[\"d\"${{asof.d[0]}};\"t\"${{asof.tm[0]}};{{table:quotes}}]",
+          "note": "Orders whose close price is more passive than the client's limit, or than IMBP for a market order"
+        }
+      ],
+      "condition": {
+        "type": "has_rows",
+        "step": "passive"
+      },
+      "rearm": {
+        "mode": "every_run"
+      },
+      "channels": {
+        "gjallarhorn": {
+          "enabled": false,
+          "audience": []
+        }
+      },
+      "tags": [
+        "test",
+        "korea",
+        "workorder0"
+      ]
     }
   ],
   "schedules": []

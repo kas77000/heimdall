@@ -19,11 +19,12 @@ def test_same_rule_on_history_and_nothing_is_sent(raw):
     live = LIVE[raw["name"].removeprefix("TEST HT - ")]
     a = Alert.model_validate(raw)
     assert validate(a, CONNS, {}) == [] and not a.enabled and not a.channels.gjallarhorn.enabled
-    assert raw["steps"][-1] == live["steps"][-1]
+    if raw["condition"]["step"] == "breach":
+        assert raw["steps"][-1] == live["steps"][-1]
     q, was = raw["steps"][3]["raw_q"], live["steps"][2]["raw_q"]
     start = "  p:update firm:"                                      # from the price on, word for word the live query
     assert q[q.index(start):q.rindex("}[")] == was[was.index(start):was.rindex("}[")]
-    for s in raw["steps"][:-1]:
+    for s in raw["steps"][:4]:
         q = s["raw_q"]
         assert ".z.D" not in q and "string fixmsg" not in q
         for x, y in ("()", "[]", "{}"):
@@ -63,4 +64,4 @@ def test_the_day_and_time_are_set_once_and_reach_every_step():
 
 def test_they_import_with_their_connection(store, engine, huginn):
     assert huginn.post("/import", json.loads((DIR / "connections" / "qatt-ht.json").read_text(encoding="utf-8")))["connections"] == ["QATT HT"]
-    assert len(huginn.post("/import", {"alerts": TESTS})["alerts"]) == 2
+    assert len(huginn.post("/import", {"alerts": TESTS})["alerts"]) == 3

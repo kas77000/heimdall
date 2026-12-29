@@ -228,6 +228,65 @@
         "participation",
         "workorder0"
       ]
+    },
+    {
+      "name": "KR Close LCR (workorder0)",
+      "description": "Korea orders (.KS) trading in the close (15=1), activated, with an LCR tag in fixmsg and quantity working in the close (target_state.leave_close), whose close price is more passive than the client's limit (limit order) or than IMBP, the indicative close price (market order). Close price: of a limit order, the one in workorder0 (LCR already in it, pricefirm rows first); of a market order, qatt last price +/- LCR. Off-limit orders are kept. Every minute from 14:21 to 14:29 Hong Kong time, weekdays; notifies again only when a new order appears.",
+      "group": "Close",
+      "severity": "critical",
+      "enabled": false,
+      "interval_secs": 0,
+      "once_a_day": false,
+      "steps": [
+        {
+          "kind": "kdb",
+          "name": "market_syms",
+          "connection": "OMS RT",
+          "mode": "raw",
+          "raw_q": "{[d]\n  select distinct sym\n    from target\n    where date=d, sym like \"*.KS\", fixmsg like \"*15=1*\",\n      (fixmsg like \"*LCR=*\")|fixmsg like \"*1529=*\", 0>=0^limit_price\n }[.z.D]",
+          "note": "Stocks with a market order that has an LCR: the only ones needing a qatt price"
+        },
+        {
+          "kind": "kdb",
+          "name": "quotes",
+          "connection": "QATT RT",
+          "mode": "raw",
+          "raw_q": "{[syms]\n  0!select qatt_px:last lastPrice\n    by sym\n    from qatt\n    where sym in syms, lastPrice>0\n }[{{market_syms.sym}}]",
+          "note": "Their last price. Choose your qatt connection here"
+        },
+        {
+          "kind": "kdb",
+          "name": "passive",
+          "connection": "OMS RT",
+          "mode": "raw",
+          "raw_q": "{[d;quotes]\n  t:select date,id_target,basket,trader,sym,side,sidesign,size,limit_price,fixmsg\n    from target\n    where date=d, sym like \"*.KS\", fixmsg like \"*15=1*\";\n  inclose:{\n    s:\";\" vs x;\n    v:(enlist \"\"),raze {\"^\" vs 5_x} each s where s like \"9012=*\";\n    any v like \"15=1\"};\n  t:select from t where inclose each string fixmsg;\n  lcrv:{\n    s:\";\" vs x;\n    v:(enlist \"\"),raze {\"^\" vs 5_x} each s where s like \"9012=*\";\n    v:v where (v like \"LCR=*\")|v like \"1529=*\";\n    $[count v;\"F\"$first \",\" vs last \"=\" vs last v;0n]};\n  t:update lcr:lcrv each string fixmsg from t;\n  t:select from t where not null lcr;\n  ids:exec distinct id_target from t;\n  s:select state:last state, make:last make, leave_close:last leave_close\n    by date,id_target\n    from target_state\n    where date=d, id_target in ids;\n  r:select from (t lj s) where state=`activated;\n  r:update make:0^make, remaining:size-0^make from r;\n  c:select time,sym,cname,dvalue\n    from target_column\n    where cname in `IMBP`IMBV, sym in r`sym, time>=14:20:00.000, dvalue>0;\n  c:`time xasc c;\n  r:r lj select imbp:last dvalue by sym from c where cname=`IMBP;\n  r:r lj select last_px:last lastprice\n    by sym\n    from target_oms\n    where date=d, id_target in ids, lastprice>0;\n  p:select date,id_target,id_work,price,pricefirm\n    from workorder0\n    where date=d, id_target in r`id_target, (upper string venue) like \"*CLOSE*\", price>0;\n  p:update firm:((string pricefirm) like \"1*\")|(string pricefirm) like \"t*\" from p;\n  p:select wo_px:last price\n    by date,id_target\n    from `firm`id_work xasc p;\n  r:(r lj p) lj `sym xkey quotes;\n  r:update qatt_px:last_px^qatt_px from r;\n  r:update mkt_px:?[lcr>0;qatt_px*1+sidesign*lcr;0f] from r;\n  r:update close_px:?[limit_price>0;limit_price^wo_px;mkt_px], close_qty:0^leave_close from r;\n  r:update versus:?[limit_price>0;`limit;`IMBP], should_px:?[limit_price>0;limit_price;imbp] from r;\n  select date,id_target,basket,trader,sym,side,close_qty,close_px,versus,should_px,\n      limit_price,imbp\n    from r\n    where close_qty>0, close_px>0, should_px>0, 0<sidesign*should_px-close_px\n }[.z.D;{{table:quotes}}]",
+          "note": "Orders whose close price is more passive than the client's limit, or than IMBP for a market order"
+        }
+      ],
+      "condition": {
+        "type": "has_rows",
+        "step": "passive"
+      },
+      "rearm": {
+        "mode": "delta",
+        "delta_measure": "rows",
+        "delta_key": "date,id_target",
+        "delta_amount": 1.0,
+        "delta_unit": "abs",
+        "delta_direction": "up"
+      },
+      "channels": {
+        "gjallarhorn": {
+          "enabled": true,
+          "audience": []
+        }
+      },
+      "tags": [
+        "close",
+        "korea",
+        "lcr",
+        "workorder0"
+      ]
     }
   ],
   "schedules": [
@@ -249,6 +308,14 @@
     },
     {
       "alert": "KR Close Participation (by basket) (workorder0)",
+      "action": "run",
+      "cron": "21-29 14 * * 1-5",
+      "tz": "Asia/Hong_Kong",
+      "active": true,
+      "note": "Every minute 14:21-14:29 HKT, during the KRX closing call (it ends at 14:30)"
+    },
+    {
+      "alert": "KR Close LCR (workorder0)",
       "action": "run",
       "cron": "21-29 14 * * 1-5",
       "tz": "Asia/Hong_Kong",
