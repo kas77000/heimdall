@@ -104,4 +104,4 @@ def test_each_live_alert_has_its_replay_in_its_own_group():
 
 def test_the_replayed_last_price_leaves_out_the_same_condition_codes():
     for a in ALL:
-        assert "time<=tm, price>0, not cond in `GC`IA`AC`AF\n }[" in a["steps"][2]["raw_q"]
+        assert "time<=tm, price>0, size>0, not cond in `GC`IA`AC`AF\n }[" in a["steps"][2]["raw_q"]

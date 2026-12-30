@@ -24,7 +24,7 @@
           "name": "quotes",
           "connection": "QATT RT",
           "mode": "raw",
-          "raw_q": "{[syms]\n  0!select lastPrice:last price\n    by sym\n    from qatt\n    where sym in syms, price>0, not cond in `GC`IA`AC`AF\n }[{{close_syms.sym}}]",
+          "raw_q": "{[syms]\n  0!select lastPrice:last price\n    by sym\n    from qatt\n    where sym in syms, price>0, size>0, not cond in `GC`IA`AC`AF\n }[{{close_syms.sym}}]",
           "note": "Their last price, without the condition codes GC, IA, AC and AF. Choose your qatt connection here"
         },
         {
@@ -83,7 +83,7 @@
           "name": "quotes",
           "connection": "QATT RT",
           "mode": "raw",
-          "raw_q": "{[syms]\n  0!select lastPrice:last price\n    by sym\n    from qatt\n    where sym in syms, price>0, not cond in `GC`IA`AC`AF\n }[{{close_syms.sym}}]",
+          "raw_q": "{[syms]\n  0!select lastPrice:last price\n    by sym\n    from qatt\n    where sym in syms, price>0, size>0, not cond in `GC`IA`AC`AF\n }[{{close_syms.sym}}]",
           "note": "Their last price, without the condition codes GC, IA, AC and AF. Choose your qatt connection here"
         },
         {
@@ -175,7 +175,7 @@
           "name": "quotes",
           "connection": "QATT RT",
           "mode": "raw",
-          "raw_q": "{[syms]\n  0!select lastPrice:last price\n    by sym\n    from qatt\n    where sym in syms, price>0, not cond in `GC`IA`AC`AF\n }[{{close_syms.sym}}]",
+          "raw_q": "{[syms]\n  0!select lastPrice:last price\n    by sym\n    from qatt\n    where sym in syms, price>0, size>0, not cond in `GC`IA`AC`AF\n }[{{close_syms.sym}}]",
           "note": "Their last price, without the condition codes GC, IA, AC and AF. Choose your qatt connection here"
         },
         {
@@ -264,7 +264,7 @@
           "name": "quotes",
           "connection": "QATT RT",
           "mode": "raw",
-          "raw_q": "{[syms]\n  0!select lastPrice:last price\n    by sym\n    from qatt\n    where sym in syms, price>0, not cond in `GC`IA`AC`AF\n }[{{close_syms.sym}}]",
+          "raw_q": "{[syms]\n  0!select lastPrice:last price\n    by sym\n    from qatt\n    where sym in syms, price>0, size>0, not cond in `GC`IA`AC`AF\n }[{{close_syms.sym}}]",
           "note": "Their last price, without the condition codes GC, IA, AC and AF. Choose your qatt connection here"
         },
         {
