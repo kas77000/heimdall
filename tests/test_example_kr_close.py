@@ -177,8 +177,12 @@ def test_the_qatt_connection_imports_under_the_name_the_alerts_use(store, engine
 def test_lcr_judges_the_same_close_price_against_the_limit_or_imbp():
     q = flat(LCR, "passive")
     price = flat(ORDER, "orders")
-    start, end = "p:select date,id_target,id_work,price from workorder0", "close_qty:0^leave_close from r;"
-    assert q[q.index(start):q.index(end)] == price[price.index(start):price.index(end)]   # one way to price an order
+    for same in ("r:update mkt_px:?[lcr>0;lastPrice*1+sidesign*lcr;0f] from r;", "close_px:?[limit_price>0;limit_price^wo_px;mkt_px]"):
+        assert same in q and same in price                                                # one way to price an order
+    # the quantity: every CLOSE row of workorder0, those of market orders (price 0) too
+    assert '(upper string venue) like "*CLOSE*"; r:r lj select close_qty:sum size by date,id_target from p;' in q
+    assert "p:select wo_px:last price by date,id_target from `id_work xasc select from p where price>0;" in q
+    assert "close_qty:0^close_qty from r;" in q and "leave_close" not in q
     assert "t:select from t where not null lcr;" in q                                     # only orders with the tag
     assert "should_px:?[limit_price>0;limit_price;imbp]" in q
     assert "where close_qty>0, close_px>0, should_px>0, 0<sidesign*should_px-close_px" in q
