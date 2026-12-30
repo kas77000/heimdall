@@ -52,7 +52,7 @@ def test_the_day_and_time_are_set_once_and_reach_every_step():
             if "select distinct sym" in q:
                 return pd.DataFrame({"sym": ["A.KS"]})
             if self.name == "QATT HT":
-                return pd.DataFrame({"sym": ["A.KS"], "qatt_px": [100.0]})
+                return pd.DataFrame({"sym": ["A.KS"], "last_px": [100.0]})
             return pd.DataFrame({"date": ["d"], "basket": ["B"], "sym": ["A.KS"], "side": ["buy"], "sidesign": [1], "n_orders": [2],
                                  "size": [100], "close_qty": [40], "imbv": [100.0], "imbp": [100.0], "last_px": [100.0]})
 
@@ -71,26 +71,30 @@ def test_they_import_with_their_connection(store, engine, huginn):
 
 def test_rem_qty_is_replayed_from_leave_close():
     a = Alert.model_validate(REM)
-    assert validate(a, CONNS, {}) == [] and a.name.startswith("TEST HT - ")
-    assert not a.enabled and not a.channels.gjallarhorn.enabled
-    raw = a.steps[0].raw_q
+    assert validate(a, CONNS, {}) == [] and not a.enabled and not a.channels.gjallarhorn.enabled
+    assert "14:20:00.000" in REM["steps"][0]["raw_q"] and REM["steps"][1:3] == TESTS[0]["steps"][1:3]
+    raw = REM["steps"][3]["raw_q"]
     q = " ".join(raw.split())
-    assert "workorder" not in q and "shortfall:remaining-leave_close" in q and ".z.D" not in q
+    assert "workorder" not in q and "lastprice" not in q and "shortfall:remaining-leave_close" in q and ".z.D" not in q
     assert all(q.count(x) == q.count(y) for x, y in ("()", "[]", "{}"))
     assert all(line.startswith(" ") for line in raw.split("\n")[1:])
     for part in q.split(" from ")[1:]:
-        if part.split()[0] in ("target", "target_state", "target_oms"):
-            assert part.split(" where ")[1].startswith("date=d, ")
+        if part.split()[0] in ("target", "target_state"):
+            where = part.split(" where ")[1].split(";")[0]
+            assert where.startswith("date=d, ") and "time<=tm" in where
+
+    class Conn:
+        def query(self, q):
+            if "enlist `int$d" in q:
+                return pd.DataFrame({"d": pd.Series([9858], dtype="int32"), "tm": pd.Series([51600000], dtype="int32")})
+            if "from qatt" in q:
+                return pd.DataFrame({"sym": ["A.KS"], "last_px": [100.0]})
+            return pd.DataFrame({"sym": ["A.KS", "B.KS"], "shortfall": [500, 0]})
 
     class Res:
-        def kdb(self, name):
-            assert name == "OMS HT"
-            return self
-
-        def query(self, q):
-            return pd.DataFrame({"sym": ["A.KS", "B.KS"], "shortfall": [500, 0]})
+        kdb = staticmethod(lambda name: Conn())
     out = run_steps(a, Res(), cache=StepCache(), day="d")
-    assert [o.error for o in out] == [None, None] and list(out[-1].df["sym"]) == ["A.KS"]
+    assert [o.error for o in out] == [None] * 5 and list(out[-1].df["sym"]) == ["A.KS"]
 
 
 def test_each_live_alert_has_its_replay_in_its_own_group():
