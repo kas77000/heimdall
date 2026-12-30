@@ -121,7 +121,7 @@ def test_quantities_come_from_leave_close():
 def test_the_close_price_depends_on_the_kind_of_order():
     for a in (ORDER, BASKET):
         q = flat(a, a["steps"][2]["name"])
-        assert "from `firm`id_work xasc p" in q                               # the newest firm price wins
+        assert "from `id_work xasc p" in q and "firm" not in q                # the latest price wins, firm or not
         assert "mkt_px:?[lcr>0;qatt_px*1+sidesign*lcr;0f]" in q               # market with an LCR; else 0 = at market
         assert "close_px:?[limit_price>0;limit_price^wo_px;mkt_px]" in q
         assert "imbp>0, (close_px=0)|0<=sidesign*close_px-imbp" in q
@@ -176,7 +176,7 @@ def test_the_qatt_connection_imports_under_the_name_the_alerts_use(store, engine
 def test_lcr_judges_the_same_close_price_against_the_limit_or_imbp():
     q = flat(LCR, "passive")
     price = flat(ORDER, "orders")
-    start, end = "p:select date,id_target,id_work,price,pricefirm", "close_qty:0^leave_close from r;"
+    start, end = "p:select date,id_target,id_work,price from workorder0", "close_qty:0^leave_close from r;"
     assert q[q.index(start):q.index(end)] == price[price.index(start):price.index(end)]   # one way to price an order
     assert "t:select from t where not null lcr;" in q                                     # only orders with the tag
     assert "should_px:?[limit_price>0;limit_price;imbp]" in q

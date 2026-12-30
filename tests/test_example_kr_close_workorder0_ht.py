@@ -24,8 +24,7 @@ def test_same_rule_on_history_and_nothing_is_sent(raw):
         assert raw["steps"][-1] == live["steps"][-1]
     q, was = raw["steps"][3]["raw_q"], live["steps"][2]["raw_q"]
     assert "firm" not in q                                          # the latest workorder0 price, firm or not
-    start = "  p:select wo_px:"                                     # from the price on, the live query but for pricefirm
-    was = was.replace("from `firm`id_work xasc p;", "from `id_work xasc p;")
+    start = "  p:select wo_px:"                                     # from the price on, word for word the live query
     assert q[q.index(start):q.rindex("}[")] == was[was.index(start):was.rindex("}[")]
     for s in raw["steps"][:4]:
         q = s["raw_q"]
