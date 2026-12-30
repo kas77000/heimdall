@@ -131,7 +131,7 @@ def test_the_close_price_depends_on_the_kind_of_order():
 
 def test_qatt_is_asked_by_sym_without_a_date():
     q = flat(ORDER, "quotes")
-    assert "from qatt where sym in syms, lastPrice>0" in q and "date" not in q
+    assert "from qatt where sym in syms, lastPrice>0, not cond in `GC`IA`AC`AF }" in q and "date" not in q
 
 
 @pytest.mark.parametrize("quotes", [pd.DataFrame({"sym": ["A.KS"], "last_px": [100.0]}),

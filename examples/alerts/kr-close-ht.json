@@ -32,8 +32,8 @@
           "name": "quotes",
           "connection": "QATT HT",
           "mode": "raw",
-          "raw_q": "{[d;tm;syms]\n  0!select last_px:last lastPrice\n    by sym\n    from qatt\n    where date=d, sym in syms, time<=tm, lastPrice>0\n }[\"d\"${{asof.d[0]}};\"t\"${{asof.tm[0]}};{{close_syms.sym}}]",
-          "note": "Their last price at that time. Choose your historical qatt connection here"
+          "raw_q": "{[d;tm;syms]\n  0!select last_px:last lastPrice\n    by sym\n    from qatt\n    where date=d, sym in syms, time<=tm, lastPrice>0, not cond in `GC`IA`AC`AF\n }[\"d\"${{asof.d[0]}};\"t\"${{asof.tm[0]}};{{close_syms.sym}}]",
+          "note": "Their last price, without the condition codes GC, IA, AC and AF at that time. Choose your historical qatt connection here"
         },
         {
           "kind": "kdb",
@@ -99,8 +99,8 @@
           "name": "quotes",
           "connection": "QATT HT",
           "mode": "raw",
-          "raw_q": "{[d;tm;syms]\n  0!select last_px:last lastPrice\n    by sym\n    from qatt\n    where date=d, sym in syms, time<=tm, lastPrice>0\n }[\"d\"${{asof.d[0]}};\"t\"${{asof.tm[0]}};{{close_syms.sym}}]",
-          "note": "Their last price at that time. Choose your historical qatt connection here"
+          "raw_q": "{[d;tm;syms]\n  0!select last_px:last lastPrice\n    by sym\n    from qatt\n    where date=d, sym in syms, time<=tm, lastPrice>0, not cond in `GC`IA`AC`AF\n }[\"d\"${{asof.d[0]}};\"t\"${{asof.tm[0]}};{{close_syms.sym}}]",
+          "note": "Their last price, without the condition codes GC, IA, AC and AF at that time. Choose your historical qatt connection here"
         },
         {
           "kind": "kdb",
@@ -193,8 +193,8 @@
           "name": "quotes",
           "connection": "QATT HT",
           "mode": "raw",
-          "raw_q": "{[d;tm;syms]\n  0!select last_px:last lastPrice\n    by sym\n    from qatt\n    where date=d, sym in syms, time<=tm, lastPrice>0\n }[\"d\"${{asof.d[0]}};\"t\"${{asof.tm[0]}};{{close_syms.sym}}]",
-          "note": "Their last price at that time. Choose your historical qatt connection here"
+          "raw_q": "{[d;tm;syms]\n  0!select last_px:last lastPrice\n    by sym\n    from qatt\n    where date=d, sym in syms, time<=tm, lastPrice>0, not cond in `GC`IA`AC`AF\n }[\"d\"${{asof.d[0]}};\"t\"${{asof.tm[0]}};{{close_syms.sym}}]",
+          "note": "Their last price, without the condition codes GC, IA, AC and AF at that time. Choose your historical qatt connection here"
         },
         {
           "kind": "kdb",
@@ -284,8 +284,8 @@
           "name": "quotes",
           "connection": "QATT HT",
           "mode": "raw",
-          "raw_q": "{[d;tm;syms]\n  0!select last_px:last lastPrice\n    by sym\n    from qatt\n    where date=d, sym in syms, time<=tm, lastPrice>0\n }[\"d\"${{asof.d[0]}};\"t\"${{asof.tm[0]}};{{close_syms.sym}}]",
-          "note": "Their last price at that time. Choose your historical qatt connection here"
+          "raw_q": "{[d;tm;syms]\n  0!select last_px:last lastPrice\n    by sym\n    from qatt\n    where date=d, sym in syms, time<=tm, lastPrice>0, not cond in `GC`IA`AC`AF\n }[\"d\"${{asof.d[0]}};\"t\"${{asof.tm[0]}};{{close_syms.sym}}]",
+          "note": "Their last price, without the condition codes GC, IA, AC and AF at that time. Choose your historical qatt connection here"
         },
         {
           "kind": "kdb",

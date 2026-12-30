@@ -24,8 +24,8 @@
           "name": "quotes",
           "connection": "QATT RT",
           "mode": "raw",
-          "raw_q": "{[syms]\n  0!select last_px:last lastPrice\n    by sym\n    from qatt\n    where sym in syms, lastPrice>0\n }[{{close_syms.sym}}]",
-          "note": "Their last price. Choose your qatt connection here"
+          "raw_q": "{[syms]\n  0!select last_px:last lastPrice\n    by sym\n    from qatt\n    where sym in syms, lastPrice>0, not cond in `GC`IA`AC`AF\n }[{{close_syms.sym}}]",
+          "note": "Their last price, without the condition codes GC, IA, AC and AF. Choose your qatt connection here"
         },
         {
           "kind": "kdb",
@@ -83,8 +83,8 @@
           "name": "quotes",
           "connection": "QATT RT",
           "mode": "raw",
-          "raw_q": "{[syms]\n  0!select last_px:last lastPrice\n    by sym\n    from qatt\n    where sym in syms, lastPrice>0\n }[{{close_syms.sym}}]",
-          "note": "Their last price. Choose your qatt connection here"
+          "raw_q": "{[syms]\n  0!select last_px:last lastPrice\n    by sym\n    from qatt\n    where sym in syms, lastPrice>0, not cond in `GC`IA`AC`AF\n }[{{close_syms.sym}}]",
+          "note": "Their last price, without the condition codes GC, IA, AC and AF. Choose your qatt connection here"
         },
         {
           "kind": "kdb",
@@ -175,8 +175,8 @@
           "name": "quotes",
           "connection": "QATT RT",
           "mode": "raw",
-          "raw_q": "{[syms]\n  0!select last_px:last lastPrice\n    by sym\n    from qatt\n    where sym in syms, lastPrice>0\n }[{{close_syms.sym}}]",
-          "note": "Their last price. Choose your qatt connection here"
+          "raw_q": "{[syms]\n  0!select last_px:last lastPrice\n    by sym\n    from qatt\n    where sym in syms, lastPrice>0, not cond in `GC`IA`AC`AF\n }[{{close_syms.sym}}]",
+          "note": "Their last price, without the condition codes GC, IA, AC and AF. Choose your qatt connection here"
         },
         {
           "kind": "kdb",
@@ -264,8 +264,8 @@
           "name": "quotes",
           "connection": "QATT RT",
           "mode": "raw",
-          "raw_q": "{[syms]\n  0!select last_px:last lastPrice\n    by sym\n    from qatt\n    where sym in syms, lastPrice>0\n }[{{close_syms.sym}}]",
-          "note": "Their last price. Choose your qatt connection here"
+          "raw_q": "{[syms]\n  0!select last_px:last lastPrice\n    by sym\n    from qatt\n    where sym in syms, lastPrice>0, not cond in `GC`IA`AC`AF\n }[{{close_syms.sym}}]",
+          "note": "Their last price, without the condition codes GC, IA, AC and AF. Choose your qatt connection here"
         },
         {
           "kind": "kdb",

@@ -100,3 +100,8 @@ def test_rem_qty_is_replayed_from_leave_close():
 def test_each_live_alert_has_its_replay_in_its_own_group():
     assert [a["name"] for a in ALL] == ["TEST HT - " + n for n in LIVE]
     assert {a["group"] for a in ALL} == {"KR Close HT"}
+
+
+def test_the_replayed_last_price_leaves_out_the_same_condition_codes():
+    for a in ALL:
+        assert "time<=tm, lastPrice>0, not cond in `GC`IA`AC`AF\n }[" in a["steps"][2]["raw_q"]
