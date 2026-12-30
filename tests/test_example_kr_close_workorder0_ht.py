@@ -9,7 +9,8 @@ from heimdall.core.chain import StepCache, run_steps, validate
 from heimdall.core.models import Alert, Connection
 
 DIR = Path(__file__).parents[1] / "examples"
-TESTS = json.loads((DIR / "alerts" / "kr-close-workorder0-ht-test.json").read_text(encoding="utf-8"))["alerts"]
+ALL = json.loads((DIR / "alerts" / "kr-close-workorder0-ht-test.json").read_text(encoding="utf-8"))["alerts"]
+TESTS, REM = ALL[:3], ALL[3]
 LIVE = {a["name"]: a for a in json.loads((DIR / "alerts" / "kr-close-workorder0.json").read_text(encoding="utf-8"))["alerts"]}
 CONNS = {n: Connection(name=n, kind="kdb", host="h", port=1) for n in ("OMS HT", "QATT HT")}
 
@@ -66,4 +67,28 @@ def test_the_day_and_time_are_set_once_and_reach_every_step():
 
 def test_they_import_with_their_connection(store, engine, huginn):
     assert huginn.post("/import", json.loads((DIR / "connections" / "qatt-ht.json").read_text(encoding="utf-8")))["connections"] == ["QATT HT"]
-    assert len(huginn.post("/import", {"alerts": TESTS})["alerts"]) == 3
+    assert len(huginn.post("/import", {"alerts": ALL})["alerts"]) == 4
+
+
+def test_rem_qty_is_replayed_from_leave_close():
+    a = Alert.model_validate(REM)
+    assert validate(a, CONNS, {}) == [] and a.name.startswith("TEST HT - ")
+    assert not a.enabled and not a.channels.gjallarhorn.enabled
+    raw = a.steps[0].raw_q
+    q = " ".join(raw.split())
+    assert "workorder" not in q and "shortfall:remaining-leave_close" in q and ".z.D" not in q
+    assert all(q.count(x) == q.count(y) for x, y in ("()", "[]", "{}"))
+    assert all(line.startswith(" ") for line in raw.split("\n")[1:])
+    for part in q.split(" from ")[1:]:
+        if part.split()[0] in ("target", "target_state", "target_oms"):
+            assert part.split(" where ")[1].startswith("date=d, ")
+
+    class Res:
+        def kdb(self, name):
+            assert name == "OMS HT"
+            return self
+
+        def query(self, q):
+            return pd.DataFrame({"sym": ["A.KS", "B.KS"], "shortfall": [500, 0]})
+    out = run_steps(a, Res(), cache=StepCache(), day="d")
+    assert [o.error for o in out] == [None, None] and list(out[-1].df["sym"]) == ["A.KS"]
