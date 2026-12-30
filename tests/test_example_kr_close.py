@@ -183,6 +183,7 @@ def test_lcr_judges_the_same_close_price_against_the_limit_or_imbp():
     assert '(upper string venue) like "*CLOSE*"; r:r lj select close_qty:sum size by date,id_target from p;' in q
     assert "p:select wo_px:last price by date,id_target from `id_work xasc select from p where price>0;" in q
     assert "close_qty:0^close_qty from r;" in q and "leave_close" not in q
+    assert "sym,side,lcr,qty_sent_close:close_qty, px_sent_close:close_px,versus,should_px,limit_price,imbp from r" in q
     assert "t:select from t where not null lcr;" in q                                     # only orders with the tag
     assert "should_px:?[limit_price>0;limit_price;imbp]" in q
     assert "where close_qty>0, close_px>0, should_px>0, 0<sidesign*should_px-close_px" in q
