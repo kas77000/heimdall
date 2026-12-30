@@ -52,9 +52,9 @@ def test_the_day_and_time_are_set_once_and_reach_every_step():
             if "select distinct sym" in q:
                 return pd.DataFrame({"sym": ["A.KS"]})
             if self.name == "QATT HT":
-                return pd.DataFrame({"sym": ["A.KS"], "last_px": [100.0]})
+                return pd.DataFrame({"sym": ["A.KS"], "lastPrice": [100.0]})
             return pd.DataFrame({"date": ["d"], "basket": ["B"], "sym": ["A.KS"], "side": ["buy"], "sidesign": [1], "n_orders": [2],
-                                 "size": [100], "close_qty": [40], "imbv": [100.0], "imbp": [100.0], "last_px": [100.0]})
+                                 "size": [100], "close_qty": [40], "imbv": [100.0], "imbp": [100.0], "lastPrice": [100.0]})
 
     class Res:
         kdb = staticmethod(Conn)
@@ -88,7 +88,7 @@ def test_rem_qty_is_replayed_from_leave_close():
             if "enlist `int$d" in q:
                 return pd.DataFrame({"d": pd.Series([9858], dtype="int32"), "tm": pd.Series([51600000], dtype="int32")})
             if "from qatt" in q:
-                return pd.DataFrame({"sym": ["A.KS"], "last_px": [100.0]})
+                return pd.DataFrame({"sym": ["A.KS"], "lastPrice": [100.0]})
             return pd.DataFrame({"sym": ["A.KS", "B.KS"], "shortfall": [500, 0]})
 
     class Res:
@@ -104,4 +104,4 @@ def test_each_live_alert_has_its_replay_in_its_own_group():
 
 def test_the_replayed_last_price_leaves_out_the_same_condition_codes():
     for a in ALL:
-        assert "time<=tm, lastPrice>0, not cond in `GC`IA`AC`AF\n }[" in a["steps"][2]["raw_q"]
+        assert "time<=tm, price>0, not cond in `GC`IA`AC`AF\n }[" in a["steps"][2]["raw_q"]

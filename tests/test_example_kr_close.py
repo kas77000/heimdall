@@ -62,7 +62,7 @@ def _judge(raw, df):
     class Conn:
         def query(self, q):
             if "from qatt" in q:
-                return pd.DataFrame({"sym": ["A.KS"], "last_px": [100.0]})
+                return pd.DataFrame({"sym": ["A.KS"], "lastPrice": [100.0]})
             return pd.DataFrame({"sym": ["A.KS"]}) if "select distinct sym" in q else df.copy()
 
     class Res:
@@ -88,7 +88,7 @@ def test_participation_flags_30_pct_of_imbv_or_a_1_pct_push():
                        ("F.KS", "sell", -1, 200, 10000.0, 101.5, 100.0),       # up, for a sell: quiet
                        ("G.KS", "buy", 1, 200, 10000.0, 101.0, 100.0),         # exactly 1% is not more than 1%
                        ("H.KS", "buy", 1, 9000, nan, 100.0, 100.0)],           # no IMBV: ignored
-                      columns=["sym", "side", "sidesign", "close_qty", "imbv", "imbp", "last_px"])
+                      columns=["sym", "side", "sidesign", "close_qty", "imbv", "imbp", "lastPrice"])
     df = df.assign(date="2026-12-22", basket="B1", size=10000)
     for raw, extra in ((ORDER, dict(id_target=1, trader="jdoe", limit_price=0.0, close_px=0.0)), (BASKET, dict(n_orders=2))):
         hit = _judge(raw, df.assign(**extra))
@@ -122,7 +122,7 @@ def test_the_close_price_depends_on_the_kind_of_order():
     for a in (ORDER, BASKET):
         q = flat(a, a["steps"][2]["name"])
         assert "from `id_work xasc p" in q and "firm" not in q                # the latest price wins, firm or not
-        assert "mkt_px:?[lcr>0;last_px*1+sidesign*lcr;0f]" in q               # market with an LCR; else 0 = at market
+        assert "mkt_px:?[lcr>0;lastPrice*1+sidesign*lcr;0f]" in q               # market with an LCR; else 0 = at market
         assert "close_px:?[limit_price>0;limit_price^wo_px;mkt_px]" in q
         assert "imbp>0, (close_px=0)|0<=sidesign*close_px-imbp" in q
         # the value of LCR, not of SLCR or CLCR; "0.05,1" gives 0.05
@@ -131,11 +131,12 @@ def test_the_close_price_depends_on_the_kind_of_order():
 
 def test_qatt_is_asked_by_sym_without_a_date():
     q = flat(ORDER, "quotes")
-    assert "from qatt where sym in syms, lastPrice>0, not cond in `GC`IA`AC`AF }" in q and "date" not in q
+    assert "select lastPrice:last price by sym from qatt" in q            # the trades' price, not qatt's lastPrice column
+    assert "from qatt where sym in syms, price>0, not cond in `GC`IA`AC`AF }" in q and "date" not in q
 
 
-@pytest.mark.parametrize("quotes", [pd.DataFrame({"sym": ["A.KS"], "last_px": [100.0]}),
-                                    pd.DataFrame({"sym": pd.Series([], dtype=object), "last_px": pd.Series([], dtype=float)})])
+@pytest.mark.parametrize("quotes", [pd.DataFrame({"sym": ["A.KS"], "lastPrice": [100.0]}),
+                                    pd.DataFrame({"sym": pd.Series([], dtype=object), "lastPrice": pd.Series([], dtype=float)})])
 def test_the_steps_feed_each_other(quotes):
     asked = {}
 
@@ -151,14 +152,14 @@ def test_the_steps_feed_each_other(quotes):
                 return quotes[["sym"]].copy()
             return pd.DataFrame({"date": ["d"], "id_target": [1], "basket": ["B"], "trader": ["t"], "sym": ["A.KS"], "side": ["buy"],
                                  "sidesign": [1], "size": [100], "limit_price": [0.0], "close_qty": [40], "close_px": [105.0],
-                                 "imbv": [100.0], "imbp": [100.0], "last_px": [100.0]})
+                                 "imbv": [100.0], "imbp": [100.0], "lastPrice": [100.0]})
 
     class Res:
         kdb = staticmethod(Conn)
     out = run_steps(Alert.model_validate(ORDER), Res(), cache=StepCache(), day="d")
     assert [o.error for o in out] == [None] * 4 and list(out[-1].df["pct_of_imbv"]) == [40.0]
     assert ("enlist `A.KS" if len(quotes) else "`$()") in asked["QATT RT"][0]
-    assert "{{" not in asked["OMS RT"][1] and '(`$("sym";"last_px"))!' in asked["OMS RT"][1]
+    assert "{{" not in asked["OMS RT"][1] and '(`$("sym";"lastPrice"))!' in asked["OMS RT"][1]
 
 
 def test_import_brings_the_alerts_and_their_schedules(store, engine, huginn):
@@ -189,5 +190,5 @@ def test_every_last_price_comes_from_qatt():
         assert a["steps"][:2] == ORDER["steps"][:2]                         # the close's stocks, then their qatt price
         q = flat(a, a["steps"][2]["name"])
         assert "r:r lj `sym xkey quotes;" in q and "lastprice" not in q and "target_oms" not in q
-        for use in ("sidesign*last_px-limit_price", "ref_px:last_px^imbp", "?[lcr>0;last_px*"):   # joined before it is used
+        for use in ("sidesign*lastPrice-limit_price", "ref_px:lastPrice^imbp", "?[lcr>0;lastPrice*"):   # joined before it is used
             assert use not in q or q.index("xkey quotes") < q.index(use)
