@@ -5,7 +5,7 @@
   "alerts": [
     {
       "name": "JP LCR orders at limit up/down (all orders)",
-      "description": "Japanese orders of any state (working, done, cancelled...) with LCR=0.* in their fixmsg whose stock is at its daily limit (B-PIPE MIN_LIMIT / MAX_LIMIT): best bid at the limit up, best ask at the limit down, or the last trade at either. Checked every hour; once it has fired, it rests until the next day. The limits are asked once per stock per day, only for stocks new since the last check; bid, ask and last price at every check.",
+      "description": "Japanese orders of any state (working, done, cancelled...) with LCR=0.* in their fixmsg whose stock is at its daily limit (B-PIPE MIN_LIMIT / MAX_LIMIT): best bid at the limit up, or best ask at the limit down. The last trade is not used. Checked every hour; once it has fired, it rests until the next day. The limits are asked once per stock per day, only for stocks new since the last check; bid and ask at every check.",
       "group": "Japan",
       "severity": "warning",
       "enabled": false,
@@ -53,14 +53,13 @@
         {
           "kind": "bloomberg",
           "name": "prices",
-          "note": "Live bid, ask and last trade, at every check",
+          "note": "Live bid and ask, at every check",
           "connection": "bpipe",
           "operation": "snap",
           "securities": "{{jp_orders.bbg}}",
           "fields": [
             "BID",
-            "ASK",
-            "LAST_PRICE"
+            "ASK"
           ]
         },
         {
@@ -81,7 +80,7 @@
         {
           "kind": "compute",
           "name": "at_limit",
-          "note": "Up: bid or last at MAX_LIMIT. Down: ask (above 0) or last at MIN_LIMIT",
+          "note": "Up: bid at MAX_LIMIT. Down: ask (above 0) at MIN_LIMIT. The last trade is not used",
           "source": "with_limits",
           "join_step": "prices",
           "join_how": "inner",
@@ -94,10 +93,10 @@
           "derive": [
             {
               "column": "limit",
-              "expr": "'UP' if (BID >= MAX_LIMIT or LAST_PRICE >= MAX_LIMIT) else 'DOWN'"
+              "expr": "'UP' if BID >= MAX_LIMIT else 'DOWN'"
             }
           ],
-          "where": "BID >= MAX_LIMIT or LAST_PRICE >= MAX_LIMIT or (ASK > 0 and ASK <= MIN_LIMIT) or LAST_PRICE <= MIN_LIMIT",
+          "where": "BID >= MAX_LIMIT or (ASK > 0 and ASK <= MIN_LIMIT)",
           "keep": [
             "sym",
             "limit",

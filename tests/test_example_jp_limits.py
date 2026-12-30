@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
 from heimdall.core.chain import StepCache, run_steps, validate
 from heimdall.core.models import Alert, Connection
@@ -244,7 +245,8 @@ def test_stocks_without_both_limits_are_dropped_before_the_prices_are_judged(mon
         assert with_limits["MIN_LIMIT"].notna().all() and with_limits["MAX_LIMIT"].notna().all()
 
 
-def test_the_info_alert_ignores_a_last_trade_at_the_limit():
+@pytest.mark.parametrize("name", ["_alert", "_all", "_info"])
+def test_a_last_trade_at_the_limit_is_ignored(name):
     """Traded at the limit, but the bid and ask have moved away: not limit up or down any more."""
     class Quotes(Bpipe):
         def fetch(self, operation, securities, fields, overrides=None):
@@ -256,9 +258,9 @@ def test_the_info_alert_ignores_a_last_trade_at_the_limit():
                 if f in out:
                     out[f] = [quote[s.split()[0]][i] for s in out["security"]]
             return out
-    res = Res(ORDERS.assign(sidesign=[1, -1, 1], otype="market", limit_price=0.0))
+    res = Res(ORDERS.assign(sidesign=[1, -1, 1], otype="market", limit_price=0.0, state="activated"))
     res.bbg = Quotes()
-    out = run_steps(_info(), res, cache=StepCache(), day="d")
+    out = run_steps(globals()[name](), res, cache=StepCache(), day="d")
     assert [o.error for o in out] == [None] * 5
     assert list(out[-1].df["sym"]) == ["6758.JP"] and list(out[-1].df["limit"]) == ["UP"]
 
