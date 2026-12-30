@@ -4,8 +4,8 @@
   "alerts": [
     {
       "name": "KR Rem Qty",
-      "description": "Today's activated .KS orders (not .KQ) that go in the close (9012 sub-tag 15=1). Close work orders are the workorder children whose venue contains CLOSE, last row per child, whose last state is transmitted, acked, leave or filled. Off-limit orders are left out: a buy whose limit is below the last price, or a sell whose limit is above it; market orders are never off limit. remaining = size - make. Fires when an order's remaining quantity is more than what is left on its close work orders (size - make): that part would not trade in the close. leave, the part of it working at the exchange, is shown beside it. Run at 14:20 Hong Kong time (15:20 in Seoul, when the closing call starts), weekdays.",
-      "group": "Close",
+      "description": "At 14:20 HKT: Korea orders (.KS) trading in the close (15=1), activated and not off limit, whose remaining quantity (size - make) is more than target_state.leave_close, the quantity ai3 has working in the close. commit_close = created, not sent yet.",
+      "group": "KR Close",
       "severity": "critical",
       "enabled": false,
       "interval_secs": 0,
@@ -16,7 +16,7 @@
           "name": "orders",
           "connection": "OMS RT",
           "mode": "raw",
-          "raw_q": "{[d]\n  t:select date,id_target,basket,trader,sym,side,otype,algo,sidesign,size,limit_price,fixmsg\n    from target\n    where date=d, sym like \"*.KS\", fixmsg like \"*15=1*\";\n  inclose:{\n    s:\";\" vs x;\n    v:(enlist \"\"),raze {\"^\" vs 5_x} each s where s like \"9012=*\";\n    any v like \"15=1\"};\n  t:select from t where inclose each string fixmsg;\n  ids:exec distinct id_target from t;\n  s:select state:last state, make:last make, leave:last leave\n    by date,id_target\n    from target_state\n    where date=d, id_target in ids;\n  r:select from (t lj s) where state=`activated;\n  r:update make:0^make, remaining:size-0^make from r;\n  r:r lj select last_px:last lastprice\n    by sym\n    from target_oms\n    where date=d, id_target in ids, lastprice>0;\n  r:select from r where not (limit_price>0)&0<sidesign*last_px-limit_price;\n  w:select size:last size, make:last make, price:last price, state:last state\n    by date,id_target,id_work\n    from workorder\n    where date=d, id_target in r`id_target, (upper string venue) like \"*CLOSE*\";\n  w:update st:`$first each \":\" vs/: string state from w;\n  w:select from w where st in `transmitted`acked`leave`filled;\n  w:select close_wo_count:count i, close_wo_qty:sum 0|size-0^make\n    by date,id_target\n    from w;\n  r:update close_wo_count:0^close_wo_count, close_wo_qty:0^close_wo_qty from r lj w;\n  select date,id_target,basket,trader,sym,side,otype,algo,size,make,leave,remaining,\n      close_wo_count,close_wo_qty,shortfall:remaining-close_wo_qty\n    from r\n }[.z.D]",
+          "raw_q": "{[d]\n  t:select date,id_target,basket,trader,sym,side,otype,algo,sidesign,size,limit_price,fixmsg\n    from target\n    where date=d, sym like \"*.KS\", fixmsg like \"*15=1*\";\n  inclose:{\n    s:\";\" vs x;\n    v:(enlist \"\"),raze {\"^\" vs 5_x} each s where s like \"9012=*\";\n    any v like \"15=1\"};\n  t:select from t where inclose each string fixmsg;\n  ids:exec distinct id_target from t;\n  s:select state:last state, make:last make, leave:last leave,\n      leave_close:last leave_close, commit_close:last commit_close\n    by date,id_target\n    from target_state\n    where date=d, id_target in ids;\n  r:select from (t lj s) where state=`activated;\n  r:update make:0^make, remaining:size-0^make from r;\n  r:r lj select last_px:last lastprice\n    by sym\n    from target_oms\n    where date=d, id_target in ids, lastprice>0;\n  r:select from r where not (limit_price>0)&0<sidesign*last_px-limit_price;\n  r:update leave_close:0^leave_close, commit_close:0^commit_close from r;\n  select date,id_target,basket,trader,sym,side,otype,algo,size,make,leave,remaining,\n      leave_close,commit_close,shortfall:remaining-leave_close\n    from r\n }[.z.D]",
           "note": "Activated .KS close orders (9012 15=1) that are not off limit, with remaining = size - make, and what is left on their CLOSE work orders that were sent or filled"
         },
         {
@@ -24,7 +24,7 @@
           "name": "short",
           "source": "orders",
           "where": "shortfall > 0",
-          "note": "Orders whose remaining quantity is not covered by close work orders"
+          "note": "Orders whose remaining quantity is more than what is working in the close (leave_close)"
         }
       ],
       "condition": {
@@ -47,8 +47,8 @@
     },
     {
       "name": "KR Close Participation (by order)",
-      "description": "Today's activated .KS orders (not .KQ) that go in the close (9012 sub-tag 15=1). Close work orders are the workorder children whose venue contains CLOSE, last row per child, whose last state is transmitted, acked, leave or filled. Only close work orders priced at IMBP or better count (buy at or above it, sell at or below it, or market). Off-limit orders are left out: a buy whose limit is below IMBP, or a sell whose limit is above it (against the last price while there is no IMBP); market orders are never off limit. IMBP and IMBV are the closing auction's indicative price and volume: the stock's latest value above 0 in target_column since 14:20 Hong Kong time (the opening auction uses the same names). One line per order. Fires when that quantity is 30% of IMBV or more, or when IMBP has shifted more than 1% from the last price in the direction of our side (up for a buy, down for a sell) while our close price is at IMBP or more aggressive. A stock with no IMBP or IMBV is not checked. Checked every minute from 14:21 to 14:29 Hong Kong time, weekdays. Notifies again only when a new line appears.",
-      "group": "Close",
+      "description": "Today's activated .KS orders (not .KQ) that go in the close (9012 sub-tag 15=1). Only orders whose close price is at IMBP or better count (buy at or above it, sell at or below it, or market). Off-limit orders are left out: a buy whose limit is below IMBP, or a sell whose limit is above it (against the last price while there is no IMBP); market orders are never off limit. IMBP and IMBV are the closing auction's indicative price and volume: the stock's latest value above 0 in target_column since 14:20 Hong Kong time (the opening auction uses the same names). One line per order. Fires when that quantity is 30% of IMBV or more, or when IMBP has shifted more than 1% from the last price in the direction of our side (up for a buy, down for a sell) while our close price is at IMBP or more aggressive. A stock with no IMBP or IMBV is not checked. Checked every minute from 14:21 to 14:29 Hong Kong time, weekdays. Notifies again only when a new line appears. The quantity is target_state.leave_close. The price of a limit order is the one in workorder0 (LCR already in it, latest one); of a market order with an LCR, qatt last price +/- LCR; a market order without LCR counts as at market.",
+      "group": "KR Close",
       "severity": "critical",
       "enabled": false,
       "interval_secs": 0,
@@ -56,10 +56,26 @@
       "steps": [
         {
           "kind": "kdb",
+          "name": "market_syms",
+          "connection": "OMS RT",
+          "mode": "raw",
+          "raw_q": "{[d]\n  select distinct sym\n    from target\n    where date=d, sym like \"*.KS\", fixmsg like \"*15=1*\",\n      (fixmsg like \"*LCR=*\")|fixmsg like \"*1529=*\", 0>=0^limit_price\n }[.z.D]",
+          "note": "Stocks with a market order that has an LCR: the only ones needing a qatt price"
+        },
+        {
+          "kind": "kdb",
+          "name": "quotes",
+          "connection": "QATT RT",
+          "mode": "raw",
+          "raw_q": "{[syms]\n  0!select qatt_px:last lastPrice\n    by sym\n    from qatt\n    where sym in syms, lastPrice>0\n }[{{market_syms.sym}}]",
+          "note": "Their last price. Choose your qatt connection here"
+        },
+        {
+          "kind": "kdb",
           "name": "orders",
           "connection": "OMS RT",
           "mode": "raw",
-          "raw_q": "{[d]\n  t:select date,id_target,basket,trader,sym,side,sidesign,size,limit_price,fixmsg\n    from target\n    where date=d, sym like \"*.KS\", fixmsg like \"*15=1*\";\n  inclose:{\n    s:\";\" vs x;\n    v:(enlist \"\"),raze {\"^\" vs 5_x} each s where s like \"9012=*\";\n    any v like \"15=1\"};\n  t:select from t where inclose each string fixmsg;\n  ids:exec distinct id_target from t;\n  s:select state:last state, make:last make, open:last open, leave:last leave\n    by date,id_target\n    from target_state\n    where date=d, id_target in ids;\n  r:select from (t lj s) where state=`activated;\n  r:update make:0^make, remaining:size-0^make from r;\n  c:select time,sym,cname,dvalue\n    from target_column\n    where cname in `IMBP`IMBV, sym in r`sym, time>=14:20:00.000, dvalue>0;\n  c:`time xasc c;\n  r:r lj select imbp:last dvalue by sym from c where cname=`IMBP;\n  r:r lj select imbv:last dvalue by sym from c where cname=`IMBV;\n  r:r lj select last_px:last lastprice\n    by sym\n    from target_oms\n    where date=d, id_target in ids, lastprice>0;\n  r:update ref_px:last_px^imbp from r;\n  r:select from r where not (limit_price>0)&0<sidesign*ref_px-limit_price;\n  w:select size:last size, make:last make, price:last price, state:last state\n    by date,id_target,id_work\n    from workorder\n    where date=d, id_target in r`id_target, (upper string venue) like \"*CLOSE*\";\n  w:update st:`$first each \":\" vs/: string state from w;\n  w:select from w where st in `transmitted`acked`leave`filled;\n  w:(0!w) lj `date`id_target xkey select date,id_target,sidesign,imbp from r;\n  w:select from w where imbp>0, (price<=0)|0<=sidesign*price-imbp;\n  w:select close_qty:sum size, close_px:last price\n    by date,id_target\n    from w;\n  r:select from (r lj w) where close_qty>0;\n  select date,id_target,basket,trader,sym,side,sidesign,size,limit_price,\n      close_qty,close_px,imbv,imbp,last_px\n    from r\n }[.z.D]",
+          "raw_q": "{[d;quotes]\n  t:select date,id_target,basket,trader,sym,side,sidesign,size,limit_price,fixmsg\n    from target\n    where date=d, sym like \"*.KS\", fixmsg like \"*15=1*\";\n  inclose:{\n    s:\";\" vs x;\n    v:(enlist \"\"),raze {\"^\" vs 5_x} each s where s like \"9012=*\";\n    any v like \"15=1\"};\n  t:select from t where inclose each string fixmsg;\n  lcrv:{\n    s:\";\" vs x;\n    v:(enlist \"\"),raze {\"^\" vs 5_x} each s where s like \"9012=*\";\n    v:v where (v like \"LCR=*\")|v like \"1529=*\";\n    $[count v;\"F\"$first \",\" vs last \"=\" vs last v;0n]};\n  t:update lcr:lcrv each string fixmsg from t;\n  ids:exec distinct id_target from t;\n  s:select state:last state, make:last make, leave_close:last leave_close\n    by date,id_target\n    from target_state\n    where date=d, id_target in ids;\n  r:select from (t lj s) where state=`activated;\n  r:update make:0^make, remaining:size-0^make from r;\n  c:select time,sym,cname,dvalue\n    from target_column\n    where cname in `IMBP`IMBV, sym in r`sym, time>=14:20:00.000, dvalue>0;\n  c:`time xasc c;\n  r:r lj select imbp:last dvalue by sym from c where cname=`IMBP;\n  r:r lj select imbv:last dvalue by sym from c where cname=`IMBV;\n  r:r lj select last_px:last lastprice\n    by sym\n    from target_oms\n    where date=d, id_target in ids, lastprice>0;\n  r:update ref_px:last_px^imbp from r;\n  r:select from r where not (limit_price>0)&0<sidesign*ref_px-limit_price;\n  p:select date,id_target,id_work,price\n    from workorder0\n    where date=d, id_target in r`id_target, (upper string venue) like \"*CLOSE*\", price>0;\n  p:select wo_px:last price\n    by date,id_target\n    from `id_work xasc p;\n  r:(r lj p) lj `sym xkey quotes;\n  r:update qatt_px:last_px^qatt_px from r;\n  r:update mkt_px:?[lcr>0;qatt_px*1+sidesign*lcr;0f] from r;\n  r:update close_px:?[limit_price>0;limit_price^wo_px;mkt_px], close_qty:0^leave_close from r;\n  r:select from r where close_qty>0, imbp>0, (close_px=0)|0<=sidesign*close_px-imbp;\n  select date,id_target,basket,trader,sym,side,sidesign,size,limit_price,\n      close_qty,close_px,imbv,imbp,last_px\n    from r\n }[.z.D;{{table:quotes}}]",
           "note": "Each order's close work order quantity at IMBP or better, with IMBV, IMBP and the last price"
         },
         {
@@ -123,8 +139,8 @@
     },
     {
       "name": "KR Close Participation (by basket)",
-      "description": "Today's activated .KS orders (not .KQ) that go in the close (9012 sub-tag 15=1). Close work orders are the workorder children whose venue contains CLOSE, last row per child, whose last state is transmitted, acked, leave or filled. Only close work orders priced at IMBP or better count (buy at or above it, sell at or below it, or market). Off-limit orders are left out: a buy whose limit is below IMBP, or a sell whose limit is above it (against the last price while there is no IMBP); market orders are never off limit. IMBP and IMBV are the closing auction's indicative price and volume: the stock's latest value above 0 in target_column since 14:20 Hong Kong time (the opening auction uses the same names). Orders are summed by basket, sym and side, so a client splitting one stock over several orders is caught. Fires when that quantity is 30% of IMBV or more, or when IMBP has shifted more than 1% from the last price in the direction of our side (up for a buy, down for a sell) while our close price is at IMBP or more aggressive. A stock with no IMBP or IMBV is not checked. Checked every minute from 14:21 to 14:29 Hong Kong time, weekdays. Notifies again only when a new line appears.",
-      "group": "Close",
+      "description": "Today's activated .KS orders (not .KQ) that go in the close (9012 sub-tag 15=1). Only orders whose close price is at IMBP or better count (buy at or above it, sell at or below it, or market). Off-limit orders are left out: a buy whose limit is below IMBP, or a sell whose limit is above it (against the last price while there is no IMBP); market orders are never off limit. IMBP and IMBV are the closing auction's indicative price and volume: the stock's latest value above 0 in target_column since 14:20 Hong Kong time (the opening auction uses the same names). Orders are summed by basket, sym and side, so a client splitting one stock over several orders is caught. Fires when that quantity is 30% of IMBV or more, or when IMBP has shifted more than 1% from the last price in the direction of our side (up for a buy, down for a sell) while our close price is at IMBP or more aggressive. A stock with no IMBP or IMBV is not checked. Checked every minute from 14:21 to 14:29 Hong Kong time, weekdays. Notifies again only when a new line appears. The quantity is target_state.leave_close. The price of a limit order is the one in workorder0 (LCR already in it, latest one); of a market order with an LCR, qatt last price +/- LCR; a market order without LCR counts as at market.",
+      "group": "KR Close",
       "severity": "critical",
       "enabled": false,
       "interval_secs": 0,
@@ -132,10 +148,26 @@
       "steps": [
         {
           "kind": "kdb",
+          "name": "market_syms",
+          "connection": "OMS RT",
+          "mode": "raw",
+          "raw_q": "{[d]\n  select distinct sym\n    from target\n    where date=d, sym like \"*.KS\", fixmsg like \"*15=1*\",\n      (fixmsg like \"*LCR=*\")|fixmsg like \"*1529=*\", 0>=0^limit_price\n }[.z.D]",
+          "note": "Stocks with a market order that has an LCR: the only ones needing a qatt price"
+        },
+        {
+          "kind": "kdb",
+          "name": "quotes",
+          "connection": "QATT RT",
+          "mode": "raw",
+          "raw_q": "{[syms]\n  0!select qatt_px:last lastPrice\n    by sym\n    from qatt\n    where sym in syms, lastPrice>0\n }[{{market_syms.sym}}]",
+          "note": "Their last price. Choose your qatt connection here"
+        },
+        {
+          "kind": "kdb",
           "name": "baskets",
           "connection": "OMS RT",
           "mode": "raw",
-          "raw_q": "{[d]\n  t:select date,id_target,basket,trader,sym,side,sidesign,size,limit_price,fixmsg\n    from target\n    where date=d, sym like \"*.KS\", fixmsg like \"*15=1*\";\n  inclose:{\n    s:\";\" vs x;\n    v:(enlist \"\"),raze {\"^\" vs 5_x} each s where s like \"9012=*\";\n    any v like \"15=1\"};\n  t:select from t where inclose each string fixmsg;\n  ids:exec distinct id_target from t;\n  s:select state:last state, make:last make, open:last open, leave:last leave\n    by date,id_target\n    from target_state\n    where date=d, id_target in ids;\n  r:select from (t lj s) where state=`activated;\n  r:update make:0^make, remaining:size-0^make from r;\n  c:select time,sym,cname,dvalue\n    from target_column\n    where cname in `IMBP`IMBV, sym in r`sym, time>=14:20:00.000, dvalue>0;\n  c:`time xasc c;\n  r:r lj select imbp:last dvalue by sym from c where cname=`IMBP;\n  r:r lj select imbv:last dvalue by sym from c where cname=`IMBV;\n  r:r lj select last_px:last lastprice\n    by sym\n    from target_oms\n    where date=d, id_target in ids, lastprice>0;\n  r:update ref_px:last_px^imbp from r;\n  r:select from r where not (limit_price>0)&0<sidesign*ref_px-limit_price;\n  w:select size:last size, make:last make, price:last price, state:last state\n    by date,id_target,id_work\n    from workorder\n    where date=d, id_target in r`id_target, (upper string venue) like \"*CLOSE*\";\n  w:update st:`$first each \":\" vs/: string state from w;\n  w:select from w where st in `transmitted`acked`leave`filled;\n  w:(0!w) lj `date`id_target xkey select date,id_target,sidesign,imbp from r;\n  w:select from w where imbp>0, (price<=0)|0<=sidesign*price-imbp;\n  w:select close_qty:sum size, close_px:last price\n    by date,id_target\n    from w;\n  r:select from (r lj w) where close_qty>0;\n  0!select n_orders:count i, size:sum size, close_qty:sum close_qty,\n      imbv:first imbv, imbp:first imbp, last_px:first last_px\n    by date,basket,sym,side,sidesign\n    from r\n }[.z.D]",
+          "raw_q": "{[d;quotes]\n  t:select date,id_target,basket,trader,sym,side,sidesign,size,limit_price,fixmsg\n    from target\n    where date=d, sym like \"*.KS\", fixmsg like \"*15=1*\";\n  inclose:{\n    s:\";\" vs x;\n    v:(enlist \"\"),raze {\"^\" vs 5_x} each s where s like \"9012=*\";\n    any v like \"15=1\"};\n  t:select from t where inclose each string fixmsg;\n  lcrv:{\n    s:\";\" vs x;\n    v:(enlist \"\"),raze {\"^\" vs 5_x} each s where s like \"9012=*\";\n    v:v where (v like \"LCR=*\")|v like \"1529=*\";\n    $[count v;\"F\"$first \",\" vs last \"=\" vs last v;0n]};\n  t:update lcr:lcrv each string fixmsg from t;\n  ids:exec distinct id_target from t;\n  s:select state:last state, make:last make, leave_close:last leave_close\n    by date,id_target\n    from target_state\n    where date=d, id_target in ids;\n  r:select from (t lj s) where state=`activated;\n  r:update make:0^make, remaining:size-0^make from r;\n  c:select time,sym,cname,dvalue\n    from target_column\n    where cname in `IMBP`IMBV, sym in r`sym, time>=14:20:00.000, dvalue>0;\n  c:`time xasc c;\n  r:r lj select imbp:last dvalue by sym from c where cname=`IMBP;\n  r:r lj select imbv:last dvalue by sym from c where cname=`IMBV;\n  r:r lj select last_px:last lastprice\n    by sym\n    from target_oms\n    where date=d, id_target in ids, lastprice>0;\n  r:update ref_px:last_px^imbp from r;\n  r:select from r where not (limit_price>0)&0<sidesign*ref_px-limit_price;\n  p:select date,id_target,id_work,price\n    from workorder0\n    where date=d, id_target in r`id_target, (upper string venue) like \"*CLOSE*\", price>0;\n  p:select wo_px:last price\n    by date,id_target\n    from `id_work xasc p;\n  r:(r lj p) lj `sym xkey quotes;\n  r:update qatt_px:last_px^qatt_px from r;\n  r:update mkt_px:?[lcr>0;qatt_px*1+sidesign*lcr;0f] from r;\n  r:update close_px:?[limit_price>0;limit_price^wo_px;mkt_px], close_qty:0^leave_close from r;\n  r:select from r where close_qty>0, imbp>0, (close_px=0)|0<=sidesign*close_px-imbp;\n  0!select n_orders:count i, size:sum size, close_qty:sum close_qty,\n      imbv:first imbv, imbp:first imbp, last_px:first last_px\n    by date,basket,sym,side,sidesign\n    from r\n }[.z.D;{{table:quotes}}]",
           "note": "Close work order quantity at IMBP or better by basket, sym, side, with IMBV, IMBP and the last price"
         },
         {
@@ -196,8 +228,8 @@
     },
     {
       "name": "KR Close LCR",
-      "description": "Today's activated .KS orders (not .KQ) that go in the close (9012 sub-tag 15=1) and carry an LCR tag in fixmsg (9012 sub-tag LCR, or its number 1529). Close work orders are the workorder children whose venue contains CLOSE, last row per child, whose last state is transmitted, acked, leave or filled. IMBP and IMBV are the closing auction's indicative price and volume: the stock's latest value above 0 in target_column since 14:20 Hong Kong time (the opening auction uses the same names). The price of a close work order already has the LCR (close auction limit) applied. Fires, one line per close work order, when that price is more passive than it should be (lower for a buy, higher for a sell): than the client's limit for a limit order, even if IMBP is still within our price; than IMBP for a market order. A close work order sent at market is never too passive. Checked every minute from 14:21 to 14:29 Hong Kong time, weekdays. Notifies again only when a new line appears.",
-      "group": "Close",
+      "description": "Korea orders (.KS) trading in the close (15=1), activated, with an LCR tag in fixmsg and quantity working in the close (target_state.leave_close), whose close price is more passive than the client's limit (limit order) or than IMBP, the indicative close price (market order). Close price: of a limit order, the one in workorder0 (LCR already in it, latest one); of a market order, qatt last price +/- LCR. Off-limit orders are kept. Every minute from 14:21 to 14:29 Hong Kong time, weekdays; notifies again only when a new order appears.",
+      "group": "KR Close",
       "severity": "critical",
       "enabled": false,
       "interval_secs": 0,
@@ -205,11 +237,27 @@
       "steps": [
         {
           "kind": "kdb",
+          "name": "market_syms",
+          "connection": "OMS RT",
+          "mode": "raw",
+          "raw_q": "{[d]\n  select distinct sym\n    from target\n    where date=d, sym like \"*.KS\", fixmsg like \"*15=1*\",\n      (fixmsg like \"*LCR=*\")|fixmsg like \"*1529=*\", 0>=0^limit_price\n }[.z.D]",
+          "note": "Stocks with a market order that has an LCR: the only ones needing a qatt price"
+        },
+        {
+          "kind": "kdb",
+          "name": "quotes",
+          "connection": "QATT RT",
+          "mode": "raw",
+          "raw_q": "{[syms]\n  0!select qatt_px:last lastPrice\n    by sym\n    from qatt\n    where sym in syms, lastPrice>0\n }[{{market_syms.sym}}]",
+          "note": "Their last price. Choose your qatt connection here"
+        },
+        {
+          "kind": "kdb",
           "name": "passive",
           "connection": "OMS RT",
           "mode": "raw",
-          "raw_q": "{[d]\n  t:select date,id_target,basket,trader,sym,side,sidesign,size,limit_price,fixmsg\n    from target\n    where date=d, sym like \"*.KS\", fixmsg like \"*15=1*\";\n  inclose:{\n    s:\";\" vs x;\n    v:(enlist \"\"),raze {\"^\" vs 5_x} each s where s like \"9012=*\";\n    any v like \"15=1\"};\n  haslcr:{\n    s:\";\" vs x;\n    v:(enlist \"\"),raze {\"^\" vs 5_x} each s where s like \"9012=*\";\n    any (v like \"LCR=*\")|v like \"1529=*\"};\n  t:select from t where inclose each string fixmsg;\n  t:select from t where haslcr each string fixmsg;\n  ids:exec distinct id_target from t;\n  s:select state:last state, make:last make, open:last open, leave:last leave\n    by date,id_target\n    from target_state\n    where date=d, id_target in ids;\n  r:select from (t lj s) where state=`activated;\n  r:update make:0^make, remaining:size-0^make from r;\n  c:select time,sym,cname,dvalue\n    from target_column\n    where cname in `IMBP`IMBV, sym in r`sym, time>=14:20:00.000, dvalue>0;\n  c:`time xasc c;\n  r:r lj select imbp:last dvalue by sym from c where cname=`IMBP;\n  w:select size:last size, make:last make, price:last price, state:last state\n    by date,id_target,id_work\n    from workorder\n    where date=d, id_target in r`id_target, (upper string venue) like \"*CLOSE*\";\n  w:update st:`$first each \":\" vs/: string state from w;\n  w:select from w where st in `transmitted`acked`leave`filled;\n  w:select date,id_target,id_work,close_qty:size,close_px:price from 0!w;\n  r:ej[`date`id_target;select date,id_target,basket,trader,sym,side,sidesign,limit_price,imbp from r;w];\n  r:update versus:?[limit_price>0;`limit;`IMBP], should_px:?[limit_price>0;limit_price;imbp] from r;\n  select date,id_target,id_work,basket,trader,sym,side,close_qty,close_px,versus,should_px,\n      limit_price,imbp\n    from r\n    where close_px>0, should_px>0, 0<sidesign*should_px-close_px\n }[.z.D]",
-          "note": "Close work orders of orders with an LCR tag, priced more passively than the client's limit, or than IMBP for a market order"
+          "raw_q": "{[d;quotes]\n  t:select date,id_target,basket,trader,sym,side,sidesign,size,limit_price,fixmsg\n    from target\n    where date=d, sym like \"*.KS\", fixmsg like \"*15=1*\";\n  inclose:{\n    s:\";\" vs x;\n    v:(enlist \"\"),raze {\"^\" vs 5_x} each s where s like \"9012=*\";\n    any v like \"15=1\"};\n  t:select from t where inclose each string fixmsg;\n  lcrv:{\n    s:\";\" vs x;\n    v:(enlist \"\"),raze {\"^\" vs 5_x} each s where s like \"9012=*\";\n    v:v where (v like \"LCR=*\")|v like \"1529=*\";\n    $[count v;\"F\"$first \",\" vs last \"=\" vs last v;0n]};\n  t:update lcr:lcrv each string fixmsg from t;\n  t:select from t where not null lcr;\n  ids:exec distinct id_target from t;\n  s:select state:last state, make:last make, leave_close:last leave_close\n    by date,id_target\n    from target_state\n    where date=d, id_target in ids;\n  r:select from (t lj s) where state=`activated;\n  r:update make:0^make, remaining:size-0^make from r;\n  c:select time,sym,cname,dvalue\n    from target_column\n    where cname in `IMBP`IMBV, sym in r`sym, time>=14:20:00.000, dvalue>0;\n  c:`time xasc c;\n  r:r lj select imbp:last dvalue by sym from c where cname=`IMBP;\n  r:r lj select last_px:last lastprice\n    by sym\n    from target_oms\n    where date=d, id_target in ids, lastprice>0;\n  p:select date,id_target,id_work,price\n    from workorder0\n    where date=d, id_target in r`id_target, (upper string venue) like \"*CLOSE*\", price>0;\n  p:select wo_px:last price\n    by date,id_target\n    from `id_work xasc p;\n  r:(r lj p) lj `sym xkey quotes;\n  r:update qatt_px:last_px^qatt_px from r;\n  r:update mkt_px:?[lcr>0;qatt_px*1+sidesign*lcr;0f] from r;\n  r:update close_px:?[limit_price>0;limit_price^wo_px;mkt_px], close_qty:0^leave_close from r;\n  r:update versus:?[limit_price>0;`limit;`IMBP], should_px:?[limit_price>0;limit_price;imbp] from r;\n  select date,id_target,basket,trader,sym,side,close_qty,close_px,versus,should_px,\n      limit_price,imbp\n    from r\n    where close_qty>0, close_px>0, should_px>0, 0<sidesign*should_px-close_px\n }[.z.D;{{table:quotes}}]",
+          "note": "Orders whose close price is more passive than the client's limit, or than IMBP for a market order"
         }
       ],
       "condition": {

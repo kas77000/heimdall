@@ -1,4 +1,4 @@
-"""examples/alerts/kr-close-ht-test.json: the Korea close alerts replayed on OMS HT, against fakes."""
+"""examples/alerts/kr-close-ht.json: the KR Close alerts replayed on history."""
 import json
 from pathlib import Path
 
@@ -8,66 +8,91 @@ import pytest
 from heimdall.core.chain import StepCache, run_steps, validate
 from heimdall.core.models import Alert, Connection
 
-DIR = Path(__file__).parents[1] / "examples" / "alerts"
-TESTS = json.loads((DIR / "kr-close-ht-test.json").read_text(encoding="utf-8"))
-LIVE = {a["name"]: a for a in json.loads((DIR / "kr-close.json").read_text(encoding="utf-8"))["alerts"]}
-CONNS = {"OMS HT": Connection(name="OMS HT", kind="kdb", host="h", port=1)}
+DIR = Path(__file__).parents[1] / "examples"
+ALL = json.loads((DIR / "alerts" / "kr-close-ht.json").read_text(encoding="utf-8"))["alerts"]
+REM, TESTS = ALL[0], ALL[1:]
+LIVE = {a["name"]: a for a in json.loads((DIR / "alerts" / "kr-close.json").read_text(encoding="utf-8"))["alerts"]}
+CONNS = {n: Connection(name=n, kind="kdb", host="h", port=1) for n in ("OMS HT", "QATT HT")}
 
 
-class Res:
-    def __init__(self, df):
-        self.df = df
-
-    def kdb(self, name):
-        assert name == "OMS HT"
-        return self
-
-    def query(self, q):
-        return self.df.copy()
-
-
-def test_there_is_one_replay_per_live_alert_and_nothing_leaves_heimdall():
-    assert [a["name"] for a in TESTS["alerts"]] == ["TEST HT - " + n for n in LIVE]
-    assert TESTS["schedules"] == []
-    for raw in TESTS["alerts"]:
-        a = Alert.model_validate(raw)
-        assert validate(a, CONNS, {}) == []
-        assert not a.enabled and a.interval_secs == 0 and not a.channels.gjallarhorn.enabled
-
-
-@pytest.mark.parametrize("raw", TESTS["alerts"], ids=lambda a: a["name"])
-def test_the_rules_and_columns_are_the_live_alerts(raw):
+@pytest.mark.parametrize("raw", TESTS, ids=lambda a: a["name"])
+def test_same_rule_on_history_and_nothing_is_sent(raw):
     live = LIVE[raw["name"].removeprefix("TEST HT - ")]
-    assert raw["steps"][1:] == live["steps"][1:] and raw["condition"] == live["condition"]
-    last = lambda a: a["steps"][0]["raw_q"].rpartition("\n }[")[0].split("\n")[-3:]  # noqa: E731
-    assert last(raw) == last(live)
+    a = Alert.model_validate(raw)
+    assert validate(a, CONNS, {}) == [] and not a.enabled and not a.channels.gjallarhorn.enabled
+    if raw["condition"]["step"] == "breach":
+        assert raw["steps"][-1] == live["steps"][-1]
+    q, was = raw["steps"][3]["raw_q"], live["steps"][2]["raw_q"]
+    assert "firm" not in q                                          # the latest workorder0 price, firm or not
+    start = "  p:select wo_px:"                                     # from the price on, word for word the live query
+    assert q[q.index(start):q.rindex("}[")] == was[was.index(start):was.rindex("}[")]
+    for s in raw["steps"][:4]:
+        q = s["raw_q"]
+        assert ".z.D" not in q and "string fixmsg" not in q
+        for x, y in ("()", "[]", "{}"):
+            assert q.count(x) == q.count(y)
+        assert all(line.startswith(" ") for line in q.split("\n")[1:])
+        for part in " ".join(q.split()).split(" from ")[1:]:
+            if part.split()[0] in ("target", "target_state", "target_oms", "target_column", "workorder0", "qatt"):
+                where = part.split(" where ")[1].split(";")[0]
+                assert where.startswith("date=d, ") and "<=tm" in where
 
 
-@pytest.mark.parametrize("raw", TESTS["alerts"], ids=lambda a: a["name"])
-def test_every_table_is_read_for_one_day_and_nothing_after_the_chosen_time(raw):
-    q = raw["steps"][0]["raw_q"]
-    lines = q.split("\n")
-    assert lines[0] == "{[d;tm]" and lines[-1].startswith(" }[2026.12.28;14:2")
-    assert all(line.startswith(" ") for line in lines[1:]) and not any(" /" in line for line in lines)
-    for a, b in ("()", "[]", "{}"):
-        assert q.count(a) == q.count(b)
-    flat = " ".join(q.split())
-    assert ".z.D" not in q and "id_server" not in q
-    for table in ("target", "target_state", "target_oms", "target_column", "workorder"):
-        for part in flat.split(f"from {table} where ")[1:]:
-            where = part.split(";")[0]
-            assert where.startswith("date=d, ")                      # else history is read whole
-            assert table == "workorder" or "time<=tm" in where
-    assert "live:(not null t_transmit)&(t_transmit<=tm)&t_close>tm" in flat
-    assert "string fixmsg" not in flat                               # already text in history
+def test_the_day_and_time_are_set_once_and_reach_every_step():
+    asked = []
+
+    class Conn:
+        def __init__(self, name):
+            self.name = name
+
+        def query(self, q):
+            asked.append((self.name, q))
+            if "enlist `int$d" in q:
+                return pd.DataFrame({"d": pd.Series([9858], dtype="int32"), "tm": pd.Series([52140000], dtype="int32")})
+            if "select distinct sym" in q:
+                return pd.DataFrame({"sym": ["A.KS"]})
+            if self.name == "QATT HT":
+                return pd.DataFrame({"sym": ["A.KS"], "qatt_px": [100.0]})
+            return pd.DataFrame({"date": ["d"], "basket": ["B"], "sym": ["A.KS"], "side": ["buy"], "sidesign": [1], "n_orders": [2],
+                                 "size": [100], "close_qty": [40], "imbv": [100.0], "imbp": [100.0], "last_px": [100.0]})
+
+    class Res:
+        kdb = staticmethod(Conn)
+    out = run_steps(Alert.model_validate(TESTS[1]), Res(), cache=StepCache(), day="d")
+    assert [o.error for o in out] == [None] * 5 and len(out[-1].df) == 1
+    assert [n for n, _ in asked] == ["OMS HT", "OMS HT", "QATT HT", "OMS HT"]
+    assert all('}["d"$9858;"t"$52140000' in q for _, q in asked[1:])
 
 
-def test_a_replay_runs_end_to_end():
-    df = pd.DataFrame({"sym": ["A.KS", "B.KS"], "shortfall": [1000, 0]})
-    out = run_steps(Alert.model_validate(TESTS["alerts"][0]), Res(df), cache=StepCache(), day="d")
+def test_they_import_with_their_connection(store, engine, huginn):
+    assert huginn.post("/import", json.loads((DIR / "connections" / "qatt-ht.json").read_text(encoding="utf-8")))["connections"] == ["QATT HT"]
+    assert len(huginn.post("/import", {"alerts": ALL})["alerts"]) == 4
+
+
+def test_rem_qty_is_replayed_from_leave_close():
+    a = Alert.model_validate(REM)
+    assert validate(a, CONNS, {}) == [] and a.name.startswith("TEST HT - ")
+    assert not a.enabled and not a.channels.gjallarhorn.enabled
+    raw = a.steps[0].raw_q
+    q = " ".join(raw.split())
+    assert "workorder" not in q and "shortfall:remaining-leave_close" in q and ".z.D" not in q
+    assert all(q.count(x) == q.count(y) for x, y in ("()", "[]", "{}"))
+    assert all(line.startswith(" ") for line in raw.split("\n")[1:])
+    for part in q.split(" from ")[1:]:
+        if part.split()[0] in ("target", "target_state", "target_oms"):
+            assert part.split(" where ")[1].startswith("date=d, ")
+
+    class Res:
+        def kdb(self, name):
+            assert name == "OMS HT"
+            return self
+
+        def query(self, q):
+            return pd.DataFrame({"sym": ["A.KS", "B.KS"], "shortfall": [500, 0]})
+    out = run_steps(a, Res(), cache=StepCache(), day="d")
     assert [o.error for o in out] == [None, None] and list(out[-1].df["sym"]) == ["A.KS"]
 
 
-def test_it_imports_beside_the_live_alerts(store, engine, huginn):
-    report = huginn.post("/import", TESTS)
-    assert len(report["alerts"]) == 4 and report["schedules"] == 0
+def test_each_live_alert_has_its_replay_in_its_own_group():
+    assert [a["name"] for a in ALL] == ["TEST HT - " + n for n in LIVE]
+    assert {a["group"] for a in ALL} == {"KR Close HT"}

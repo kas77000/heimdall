@@ -1,176 +1,105 @@
-"""The shipped alerts examples/alerts/kr-close.json (Korea close alerts), run against fakes."""
+"""examples/alerts/kr-close.json: leave_close for the quantity, workorder0 / qatt for the price."""
 import json
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
 from heimdall.core.chain import StepCache, run_steps, validate
 from heimdall.core.conditions import measure, moves
 from heimdall.core.models import Alert, Connection, Schedule
 
-FILE = Path(__file__).parents[1] / "examples" / "alerts" / "kr-close.json"
-CONNS = {"OMS RT": Connection(name="OMS RT", kind="kdb", host="h", port=1)}
-
-# What the KR Rem Qty query returns: one row per activated close order.
-REM = pd.DataFrame({"sym": ["005930.KS", "000660.KS", "035420.KS"], "side": ["buy", "sell", "buy"],
-                    "basket": ["B1", "B1", "B2"], "trader": ["jdoe"] * 3, "id_target": [1, 2, 3],
-                    "size": [10000, 5000, 2000], "make": [4000, 5000, 0], "remaining": [6000, 0, 2000],
-                    "close_wo_count": [1, 0, 0], "close_wo_qty": [5000, 0, 0], "shortfall": [1000, 0, 2000]})
-
-ORDER, BASKET, LCR = "KR Close Participation (by order)", "KR Close Participation (by basket)", "KR Close LCR"
-NAN = float("nan")
-
-# What the by-order query returns: (sym, side, sidesign, close_qty, imbv, imbp, last_px)
-PART = [("A.KS", "buy", 1, 3000, 10000.0, 100.0, 100.0),       # exactly 30%
-        ("B.KS", "buy", 1, 2999, 10000.0, 100.0, 100.0),       # 29.99%: quiet
-        ("C.KS", "buy", 1, 200, 10000.0, 101.5, 100.0),        # 2%, but a buy into +1.5%
-        ("D.KS", "buy", 1, 200, 10000.0, 98.0, 100.0),         # price going away from a buy: quiet
-        ("E.KS", "sellshort", -1, 200, 10000.0, 98.0, 100.0),  # a sell into -2%
-        ("F.KS", "sell", -1, 200, 10000.0, 101.5, 100.0),      # up, for a sell: quiet
-        ("G.KS", "buy", 1, 200, 10000.0, 101.0, 100.0),        # exactly 1% is not more than 1%
-        ("H.KS", "buy", 1, 9000, NAN, 100.0, 100.0)]           # no IMBV: ignored
+DIR = Path(__file__).parents[1] / "examples" / "alerts"
+NEW = json.loads((DIR / "kr-close.json").read_text(encoding="utf-8"))
+CONNS = {n: Connection(name=n, kind="kdb", host="h", port=1) for n in ("OMS RT", "QATT RT")}
+REM, ORDER, BASKET, LCR = NEW["alerts"]
 
 
-def _part(**extra) -> pd.DataFrame:
-    df = pd.DataFrame(PART, columns=["sym", "side", "sidesign", "close_qty", "imbv", "imbp", "last_px"])
-    return df.assign(date="2026-12-22", basket="B1", size=10000, **extra)
-
-
-class Res:
-    def __init__(self, df):
-        self.df, self.queries = df, []
-
-    def kdb(self, name):
-        assert name == "OMS RT"
-        return self
-
-    def query(self, q):
-        self.queries.append(q)
-        return self.df.copy()
-
-
-def _bundle() -> dict:
-    return json.loads(FILE.read_text(encoding="utf-8"))
-
-
-def _q(name) -> str:
-    """The alert's q with its layout folded: one space wherever the file breaks a line."""
-    return " ".join(_alert(name).steps[0].raw_q.split())
-
-
-def _alert(name) -> Alert:
-    (a,) = [a for a in _bundle()["alerts"] if a["name"] == name]
-    return Alert.model_validate(a)
+def flat(alert, step):
+    (s,) = [s for s in alert["steps"] if s["name"] == step]
+    return " ".join(s["raw_q"].split())
 
 
 def test_the_alerts_are_valid_and_run_only_from_their_schedule():
-    names = ["KR Rem Qty", ORDER, BASKET, LCR]
-    assert [a["name"] for a in _bundle()["alerts"]] == names
-    for name in names:
-        a = _alert(name)
-        assert validate(a, CONNS, {}) == []
-        assert a.interval_secs == 0
-        assert a.rearm.mode == ("every_run" if name == "KR Rem Qty" else "delta")
+    names = ["KR Rem Qty", "KR Close Participation (by order)", "KR Close Participation (by basket)", "KR Close LCR"]
+    assert [a["name"] for a in NEW["alerts"]] == names
+    assert {a["group"] for a in NEW["alerts"]} == {"KR Close"}
+    for raw in NEW["alerts"]:
+        a = Alert.model_validate(raw)
+        assert validate(a, CONNS, {}) == [] and not raw["enabled"] and a.interval_secs == 0 and a.severity == "critical"
+        assert a.rearm.mode == ("every_run" if raw is REM else "delta")
         assert a.channels.gjallarhorn.enabled and a.channels.gjallarhorn.audience == []   # every trader
-        q = _q(name)
-        assert q.count("[") == q.count("]") and q.count("{") == q.count("}") and q.count("(") == q.count(")")
-        assert 'sym like "*.KS"' in q and ".KQ" not in q
-        assert "state=`activated" in q and "id_server" not in q
+        for s in raw["steps"]:
+            q = s.get("raw_q", "")
+            for x, y in ("()", "[]", "{}"):
+                assert q.count(x) == q.count(y)
+            # sent as typed: every line after the first is indented, and no q comment
+            assert all(line.startswith(" ") for line in q.split("\n")[1:]) and " /" not in q
+        (q,) = [" ".join(s["raw_q"].split()) for s in raw["steps"] if "target_state" in s.get("raw_q", "")]
+        assert 'sym like "*.KS"' in q and ".KQ" not in q and "state=`activated" in q and "id_server" not in q
         assert '"9012=*"' in q and 'like "15=1"' in q                       # the sub-tag of 9012, exactly
-        # the closing auction's figures: linked by sym, never the opening's, 0 = nothing yet
-        if name != "KR Rem Qty":
+        if raw is REM:
+            assert "IMBP" not in q and "IMBV" not in q
+        else:                                                               # the closing auction's, never the opening's
             assert "cname in `IMBP`IMBV, sym in r`sym, time>=14:20:00.000, dvalue>0" in q and "`time xasc c" in q
-    sched = {s["alert"]: s for s in _bundle()["schedules"]}
-    assert {n: s["cron"] for n, s in sched.items()} == {
-        "KR Rem Qty": "20 14 * * 1-5", ORDER: "21-29 14 * * 1-5", BASKET: "21-29 14 * * 1-5", LCR: "21-29 14 * * 1-5"}
+    sched = {s["alert"]: s for s in NEW["schedules"]}
+    assert {n: s["cron"] for n, s in sched.items()} == dict(zip(names, ["20 14 * * 1-5"] + ["21-29 14 * * 1-5"] * 3))
     for s in sched.values():
         assert s["action"] == "run" and s["tz"] == "Asia/Hong_Kong"
         Schedule.model_validate({k: v for k, v in s.items() if k != "alert"} | {"alert_id": 1})
 
 
-def test_off_limit_orders_are_left_out():
-    # buy: ref above the limit; sell: ref below it; no limit (0) = market; no price at all = kept
-    for name, ref in (("KR Rem Qty", "last_px"), (ORDER, "ref_px"), (BASKET, "ref_px")):
-        q = _q(name)
-        off = f"where not (limit_price>0)&0<sidesign*{ref}-limit_price"
-        assert off in q and q.index(off) < q.index("from workorder")
-        assert ("ref_px:last_px^imbp" in q) == (ref == "ref_px")            # IMBP, else the last price
-    # what is left for the close is about our own orders: no auction figures
-    assert "IMB" not in _q("KR Rem Qty") and "target_column" not in _q("KR Rem Qty")
+def test_off_limit_orders_are_left_out_except_by_lcr():
+    line = "where not (limit_price>0)&0<sidesign*"
+    assert line in flat(REM, "orders") and line in flat(ORDER, "orders") and line in flat(BASKET, BASKET["steps"][2]["name"])
+    assert line not in flat(LCR, "passive")
 
 
-def test_rem_qty_counts_close_work_orders_open_at_the_exchange_or_filled():
-    # A work order's state (ai3 OrderStateType, lower case, ":<kill reason>" sometimes appended):
-    # activated = built, not sent yet; transmitted = sent, waiting for its ack; acked / leave = open
-    # at the exchange; filled = done. The check: was all the remaining sent to the close?
-    q = _q("KR Rem Qty")
-    wo = q[q.index("from workorder"):]
-    assert '(upper string venue) like "*CLOSE*"' in wo
-    assert "by date,id_target,id_work from workorder" in q        # last row per child, not every row
-    assert 'st:`$first each ":" vs/: string state' in wo                    # the kill reason does not hide the state
-    assert "where st in `transmitted`acked`leave`filled" in wo and "activated" not in wo
-    assert "close_wo_qty:sum 0|size-0^make" in wo                          # what is left on them: fills are in make already
-    assert "make,leave,remaining" in q and "last open" not in q            # target_state.open repeats remaining
-    assert q.count("side,otype,algo,") == 2                                 # read from target, and shown
+def _judge(raw, df):
+    """The alert's last step on what its main query would have returned."""
+    a = Alert.model_validate(raw)
+
+    class Conn:
+        def query(self, q):
+            if "from qatt" in q:
+                return pd.DataFrame({"sym": ["A.KS"], "qatt_px": [100.0]})
+            return pd.DataFrame({"sym": ["A.KS"]}) if "select distinct sym" in q else df.copy()
+
+    class Res:
+        kdb = staticmethod(lambda name: Conn())
+    out = run_steps(a, Res(), cache=StepCache(), day="d")
+    assert not any(o.error for o in out)
+    return out[-1].df
 
 
-def test_rem_qty_flags_what_the_close_work_orders_do_not_cover():
-    out = run_steps(_alert("KR Rem Qty"), Res(REM), cache=StepCache(), day="2026-12-11")
-    assert [o.error for o in out] == [None, None]
-    assert sorted(out[-1].df["sym"]) == ["005930.KS", "035420.KS"]         # 1000 short, and no close order at all
-
-
-def test_rem_qty_is_quiet_when_every_order_is_covered():
-    out = run_steps(_alert("KR Rem Qty"), Res(REM.assign(shortfall=[0, 0, -5])), cache=StepCache(), day="d")
-    assert out[-1].error is None and out[-1].df.empty
-
-
-def test_participation_counts_close_work_orders_at_imbp_or_better():
-    for name in (ORDER, BASKET):
-        q = _q(name)
-        assert "where imbp>0, (price<=0)|0<=sidesign*price-imbp" in q       # price 0 = market
-        assert "close_qty:sum size" in q and "AVGMOC" not in q
-        assert "last_px:last lastprice by sym from target_oms" in q
-    assert "by date,basket,sym,side,sidesign from r" in _q(BASKET)
-    assert " by date,basket" not in _q(ORDER)
-
-
-def test_lcr_compares_the_close_price_with_the_limit_or_imbp():
-    q = _q(LCR)
-    assert "should_px:?[limit_price>0;limit_price;imbp]" in q
-    # only orders with an LCR sub-tag of 9012, by name or number; not SLCR= or CLCR=
-    assert 'any (v like "LCR=*")|v like "1529=*"' in q and "where haslcr each string fixmsg" in q
-    assert not any("haslcr" in _q(n) for n in ("KR Rem Qty", ORDER, BASKET))
-    assert "where close_px>0, should_px>0, 0<sidesign*should_px-close_px" in q
-    df = pd.DataFrame({"sym": ["A.KS"], "close_px": [106.0], "should_px": [110.0]})
-    out = run_steps(_alert(LCR), Res(df), cache=StepCache(), day="d")
-    assert [o.error for o in out] == [None] and len(out[-1].df) == 1
-
-
-def test_the_queries_are_laid_out_as_q_reads_them():
-    # Sent as typed: q reads a line break inside the lambda as a space only when the next line
-    # is indented, so the lambda opens at column 0 and every other line starts with a space.
-    # No q comment either: a " /" would end the line's code.
-    for name in ("KR Rem Qty", ORDER, BASKET, LCR):
-        lines = _alert(name).steps[0].raw_q.split("\n")
-        assert len(lines) > 10 and lines[0] == "{[d]" and lines[-1] == " }[.z.D]"
-        assert all(line.startswith(" ") for line in lines[1:]) and "\t" not in "".join(lines)
-        assert not any(" /" in line for line in lines)
+def test_rem_qty_flags_only_what_the_close_does_not_cover():
+    df = pd.DataFrame({"sym": ["A.KS", "B.KS", "C.KS"], "shortfall": [1000, 0, -5]})
+    assert list(_judge(REM, df)["sym"]) == ["A.KS"]
+    assert _judge(REM, df.assign(shortfall=0)).empty
 
 
 def test_participation_flags_30_pct_of_imbv_or_a_1_pct_push():
-    frames = {ORDER: _part(id_target=1, trader="jdoe", limit_price=0.0, close_px=0.0), BASKET: _part(n_orders=2)}
-    for name, df in frames.items():
-        out = run_steps(_alert(name), Res(df), cache=StepCache(), day="2026-12-22")
-        assert [o.error for o in out] == [None, None]
-        hit = out[-1].df
+    nan = float("nan")
+    df = pd.DataFrame([("A.KS", "buy", 1, 3000, 10000.0, 100.0, 100.0),        # exactly 30%
+                       ("B.KS", "buy", 1, 2999, 10000.0, 100.0, 100.0),        # 29.99%: quiet
+                       ("C.KS", "buy", 1, 200, 10000.0, 101.5, 100.0),         # 2%, but a buy into +1.5%
+                       ("D.KS", "buy", 1, 200, 10000.0, 98.0, 100.0),          # going away from a buy: quiet
+                       ("E.KS", "sellshort", -1, 200, 10000.0, 98.0, 100.0),   # a sell into -2%
+                       ("F.KS", "sell", -1, 200, 10000.0, 101.5, 100.0),       # up, for a sell: quiet
+                       ("G.KS", "buy", 1, 200, 10000.0, 101.0, 100.0),         # exactly 1% is not more than 1%
+                       ("H.KS", "buy", 1, 9000, nan, 100.0, 100.0)],           # no IMBV: ignored
+                      columns=["sym", "side", "sidesign", "close_qty", "imbv", "imbp", "last_px"])
+    df = df.assign(date="2026-12-22", basket="B1", size=10000)
+    for raw, extra in ((ORDER, dict(id_target=1, trader="jdoe", limit_price=0.0, close_px=0.0)), (BASKET, dict(n_orders=2))):
+        hit = _judge(raw, df.assign(**extra))
         assert list(hit["sym"]) == ["A.KS", "C.KS", "E.KS"]
         assert list(hit["pct_of_imbv"]) == [30.0, 2.0, 2.0] and list(hit["shift_pct"]) == [0.0, 1.5, -2.0]
 
 
 def test_only_new_lines_notify_and_each_day_starts_fresh():
-    for name in (ORDER, BASKET, LCR):
-        rearm = _alert(name).rearm
+    for raw in (ORDER, BASKET, LCR):
+        rearm = Alert.model_validate(raw).rearm
+
         def seen(*rows):
             return measure(rearm, pd.DataFrame(rows, columns=["date", "id_target", "basket", "sym", "side"]))
         a, b = ("2026-12-22", 1, "B1", "A.KS", "buy"), ("2026-12-22", 2, "B1", "B.KS", "buy")
@@ -180,9 +109,77 @@ def test_only_new_lines_notify_and_each_day_starts_fresh():
         assert len(moves(rearm, seen(a), seen(("2026-12-23",) + a[1:]))) == 1   # the same one, the next day
 
 
+def test_quantities_come_from_leave_close():
+    assert "workorder" not in flat(REM, "orders") and "shortfall:remaining-leave_close" in flat(REM, "orders")
+    for a in (ORDER, BASKET):
+        name = a["steps"][2]["name"]
+        q = flat(a, name)
+        assert "close_qty:0^leave_close" in q and "leave_close:last leave_close" in q
+        assert "from workorder " not in q
+
+
+def test_the_close_price_depends_on_the_kind_of_order():
+    for a in (ORDER, BASKET):
+        q = flat(a, a["steps"][2]["name"])
+        assert "from `id_work xasc p" in q and "firm" not in q                # the latest price wins, firm or not
+        assert "mkt_px:?[lcr>0;qatt_px*1+sidesign*lcr;0f]" in q               # market with an LCR; else 0 = at market
+        assert "close_px:?[limit_price>0;limit_price^wo_px;mkt_px]" in q
+        assert "imbp>0, (close_px=0)|0<=sidesign*close_px-imbp" in q
+        # the value of LCR, not of SLCR or CLCR; "0.05,1" gives 0.05
+        assert '(v like "LCR=*")|v like "1529=*"' in q and '"F"$first "," vs last "=" vs last v' in q
+
+
+def test_qatt_is_asked_by_sym_without_a_date():
+    q = flat(ORDER, "quotes")
+    assert "from qatt where sym in syms, lastPrice>0" in q and "date" not in q
+
+
+@pytest.mark.parametrize("quotes", [pd.DataFrame({"sym": ["A.KS"], "qatt_px": [100.0]}),
+                                    pd.DataFrame({"sym": pd.Series([], dtype=object), "qatt_px": pd.Series([], dtype=float)})])
+def test_the_steps_feed_each_other(quotes):
+    asked = {}
+
+    class Conn:
+        def __init__(self, name):
+            self.name = name
+
+        def query(self, q):
+            asked.setdefault(self.name, []).append(q)
+            if self.name == "QATT RT":
+                return quotes.copy()
+            if "select distinct sym" in q:
+                return quotes[["sym"]].copy()
+            return pd.DataFrame({"date": ["d"], "id_target": [1], "basket": ["B"], "trader": ["t"], "sym": ["A.KS"], "side": ["buy"],
+                                 "sidesign": [1], "size": [100], "limit_price": [0.0], "close_qty": [40], "close_px": [105.0],
+                                 "imbv": [100.0], "imbp": [100.0], "last_px": [100.0]})
+
+    class Res:
+        kdb = staticmethod(Conn)
+    out = run_steps(Alert.model_validate(ORDER), Res(), cache=StepCache(), day="d")
+    assert [o.error for o in out] == [None] * 4 and list(out[-1].df["pct_of_imbv"]) == [40.0]
+    assert ("enlist `A.KS" if len(quotes) else "`$()") in asked["QATT RT"][0]
+    assert "{{" not in asked["OMS RT"][1] and '(`$("sym";"qatt_px"))!' in asked["OMS RT"][1]
+
+
 def test_import_brings_the_alerts_and_their_schedules(store, engine, huginn):
-    report = huginn.post("/import", _bundle())
-    assert sorted(report["alerts"]) == sorted(["KR Rem Qty", ORDER, BASKET, LCR]) and report["schedules"] == 4
-    a = store.alert_by_name("KR Rem Qty")
-    (s,) = store.schedules(a.id)
-    assert s.action == "run" and s.cron == "20 14 * * 1-5" and s.tz == "Asia/Hong_Kong"
+    report = huginn.post("/import", NEW)
+    assert len(report["alerts"]) == 4 and report["schedules"] == 4 and report["skipped"] == []
+
+
+def test_the_qatt_connection_imports_under_the_name_the_alerts_use(store, engine, huginn):
+    bundle = json.loads((DIR.parent / "connections" / "qatt-rt.json").read_text(encoding="utf-8"))
+    assert huginn.post("/import", bundle)["connections"] == ["QATT RT"]
+    assert ORDER["steps"][1]["connection"] == BASKET["steps"][1]["connection"] == "QATT RT"
+    assert store.connection("QATT RT").kind == "kdb"
+
+
+def test_lcr_judges_the_same_close_price_against_the_limit_or_imbp():
+    q = flat(LCR, "passive")
+    price = flat(ORDER, "orders")
+    start, end = "p:select date,id_target,id_work,price from workorder0", "close_qty:0^leave_close from r;"
+    assert q[q.index(start):q.index(end)] == price[price.index(start):price.index(end)]   # one way to price an order
+    assert "t:select from t where not null lcr;" in q                                     # only orders with the tag
+    assert "should_px:?[limit_price>0;limit_price;imbp]" in q
+    assert "where close_qty>0, close_px>0, should_px>0, 0<sidesign*should_px-close_px" in q
+    assert "ref_px" not in q and "from workorder " not in q                               # off-limit orders are kept
+    assert LCR["steps"][:2] == ORDER["steps"][:2]
