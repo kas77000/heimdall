@@ -23,7 +23,11 @@ Gjallarhorn then starts at every logon. The other command files here:
     uninstall-gjallarhorn.cmd   quit it and stop it starting at logon
                                 (install-gjallarhorn.cmd puts it back)
 
-Run install-gjallarhorn.cmd again to change the folder.
+To change the folder: the gear at the bottom of the list, or Settings in the
+icon's menu. Browse to the new one (or paste its path), then Save and restart.
+The new folder must already hold the app (Publish the app in Bifrost). Do it
+while the old folder still exists: Gjallarhorn starts from there. If it is
+gone, run install-gjallarhorn.cmd from the new folder instead.
 
 What the trader gets:
   * one card at the bottom right, never a stack: it shows the most serious

@@ -283,6 +283,43 @@ def test_the_trader_app_parses_and_stays_ascii():
         assert out.stdout.strip() == "0", out.stdout + out.stderr
 
 
+def _call(tmp_path, *lines: str) -> list[str]:
+    """Run lines of PowerShell with the app's own functions, without starting the app."""
+    script = tmp_path / "call.ps1"
+    script.write_text("\n".join([
+        "$ErrorActionPreference = 'Stop'",
+        f"$ast = [System.Management.Automation.Language.Parser]::ParseFile('{gjallarhorn.APP_DIR / 'gjallarhorn.ps1'}', [ref]$null, [ref]$null)",
+        "foreach ($f in $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) {",
+        "    if (@('Get-FolderProblem', 'Get-MovedArguments') -contains $f.Name) { . ([scriptblock]::Create($f.Extent.Text)) }",
+        "}", *lines]), encoding="utf-8")
+    out = subprocess.run([POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+                         capture_output=True, text=True, timeout=60)
+    assert out.returncode == 0, out.stdout + out.stderr
+    return out.stdout.splitlines()
+
+
+@pytest.mark.skipif(not POWERSHELL, reason="Windows PowerShell only")
+def test_moving_folder_rewrites_the_logon_command_and_keeps_the_rest(tmp_path):
+    old = (r'-WindowStyle Hidden -NoProfile -STA -ExecutionPolicy Bypass -File "\\old\share\Gj\app\gjallarhorn.ps1" '
+           r'-Root "\\old\share\Gj" -Desk "Equities,FX" -Open')
+    (new,) = _call(tmp_path, f"Get-MovedArguments '{old}' " + r"'\\new\desk$\My Gj'")
+    assert new == (r'-WindowStyle Hidden -NoProfile -STA -ExecutionPolicy Bypass -File "\\new\desk$\My Gj\app\gjallarhorn.ps1" '
+                   r'-Root "\\new\desk$\My Gj" -Desk "Equities,FX" -Open')
+
+
+@pytest.mark.skipif(not POWERSHELL, reason="Windows PowerShell only")
+def test_only_a_gjallarhorn_folder_can_be_chosen(share, tmp_path):
+    share.mkdir(parents=True, exist_ok=True)
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    gjallarhorn.deploy_app(gjallarhorn.Settings(root=str(share)))
+    before = sorted(x.name for x in share.iterdir())
+    out = _call(tmp_path, *(f"'[' + (Get-FolderProblem '{d}') + ']'" for d in ("", tmp_path / "gone", empty, share)))
+    assert "Choose a folder" in out[0] and "cannot be reached" in out[1] and "no app" in out[2]
+    assert out[3] == "[]"
+    assert sorted(x.name for x in share.iterdir()) == before            # the write check leaves nothing
+
+
 # -- severity and sound ----------------------------------------------------------------
 
 def test_severity_moved_from_the_pop_up_to_the_alert():

@@ -274,6 +274,49 @@ function Get-Earlier {
     @($Items.Values | Where-Object { -not ($_.needs_ack -and -not $_.ackBy) } | Sort-Object fired -Descending)
 }
 
+# -- moving to another shared folder (Settings) ---------------------------------------------
+
+$TaskName = "Heimdall Gjallarhorn"        # as in install-gjallarhorn.ps1
+$Shortcut = Join-Path ([Environment]::GetFolderPath("Programs")) "Gjallarhorn.lnk"
+
+# Why Gjallarhorn cannot run from this folder, or "" when it can.
+function Get-FolderProblem([string]$folder) {
+    if (-not $folder) { return "Choose a folder first." }
+    if (-not [IO.Directory]::Exists($folder)) { return "This folder cannot be reached from this PC." }
+    if (-not [IO.File]::Exists((Join-Path $folder "app\gjallarhorn.ps1"))) {
+        return "This is not a Gjallarhorn folder: it has no app\gjallarhorn.ps1. Choose the folder that contains alerts, acks and app."
+    }
+    # Acknowledgements are written there: a read-only folder would lose them.
+    try {
+        $probe = Join-Path $folder (".probe." + [guid]::NewGuid().ToString("N") + ".tmp")
+        [IO.File]::WriteAllText($probe, "")
+        [IO.File]::Delete($probe)
+    } catch { return "You cannot write in this folder, so your acknowledgements would be lost. Ask for write access." }
+    return ""
+}
+
+# A command line of the logon task or the Start menu entry, with the new folder and the app in it.
+function Get-MovedArguments([string]$arguments, [string]$folder) {
+    $app = (Join-Path $folder "app\gjallarhorn.ps1").Replace('$', '$$')       # $ is special in a -replace
+    $to = $folder.Replace('$', '$$')
+    return $arguments -replace '-File "[^"]*"', "-File `"$app`"" -replace '-Root "[^"]*"', "-Root `"$to`""
+}
+
+# The next logon and the Start menu use the new folder too. False: not installed on this PC.
+function Set-InstalledFolder([string]$folder) {
+    $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    if (-not $task) { return $false }
+    $old = $task.Actions[0]
+    $action = New-ScheduledTaskAction -Execute $old.Execute -Argument (Get-MovedArguments $old.Arguments $folder)
+    [void](Set-ScheduledTask -TaskName $TaskName -Action $action -ErrorAction Stop)
+    if (Test-Path $Shortcut) {
+        $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut($Shortcut)
+        $lnk.Arguments = Get-MovedArguments $lnk.Arguments $folder
+        $lnk.Save()
+    }
+    return $true
+}
+
 # -- dry run: no window, for tests ---------------------------------------------------------
 
 if ($DryRun) {
@@ -719,6 +762,90 @@ function Show-Confirm([string]$title, [string]$text, [string]$ok = "OK", [switch
     return [bool]$w.ShowDialog()
 }
 
+$SettingsXaml = @"
+<Window $NS Title="Gjallarhorn settings" WindowStyle="None" AllowsTransparency="True" Background="Transparent" ResizeMode="NoResize"
+        SizeToContent="WidthAndHeight" WindowStartupLocation="CenterScreen" ShowInTaskbar="False"
+        FontFamily="IBM Plex Sans, Segoe UI" Foreground="#E4E5EE">
+  <!--STYLES-->
+  <Border Margin="14" Width="560" CornerRadius="10" Background="#1A1B25" BorderBrush="#2C2E3C" BorderThickness="1" Padding="22,18,18,16">
+    <Border.Effect><DropShadowEffect BlurRadius="24" ShadowDepth="4" Opacity="0.6" Color="#000000"/></Border.Effect>
+    <StackPanel>
+      <TextBlock Text="Settings" FontSize="16" FontWeight="SemiBold"/>
+      <TextBlock Text="Shared folder" FontSize="13" FontWeight="Medium" Margin="0,14,0,0"/>
+      <TextBlock Foreground="#A9ABBC" FontSize="13" TextWrapping="Wrap" Margin="0,3,0,8"
+                 Text="Where Gjallarhorn reads the alerts and its updates. Use the folder set in Heimdall."/>
+      <DockPanel>
+        <Button x:Name="SBrowse" DockPanel.Dock="Right" Content="Browse..." Margin="8,0,0,0"/>
+        <TextBox x:Name="SFolder" VerticalContentAlignment="Center" AutomationProperties.Name="Shared folder"/>
+      </DockPanel>
+      <TextBlock x:Name="SProblem" Foreground="#F06470" FontSize="13" TextWrapping="Wrap" Margin="0,8,0,0" Visibility="Collapsed"/>
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,18,0,0">
+        <Button x:Name="SCancel" Content="Cancel"/>
+        <Button x:Name="SSave" Style="{StaticResource Primary}" Content="Save and restart" Margin="0"/>
+      </StackPanel>
+    </StackPanel>
+  </Border>
+</Window>
+"@
+
+$SettingsWindow = $null
+function Show-FolderProblem([string]$text) {
+    $b = $SettingsWindow.FindName("SProblem")
+    $b.Text = $text
+    $b.Visibility = $(if ($text) { "Visible" } else { "Collapsed" })
+}
+
+function Select-Folder {
+    $box = $SettingsWindow.FindName("SFolder")
+    $d = New-Object System.Windows.Forms.FolderBrowserDialog
+    $d.Description = "The Gjallarhorn folder: the one that contains alerts, acks and app"
+    $d.ShowNewFolderButton = $false
+    $d.SelectedPath = $box.Text
+    # Owned by the settings window, or it could open behind it.
+    $owner = New-Object System.Windows.Forms.NativeWindow
+    $owner.AssignHandle((New-Object System.Windows.Interop.WindowInteropHelper $SettingsWindow).Handle)
+    try {
+        if ($d.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { $box.Text = $d.SelectedPath }
+    } finally { $owner.ReleaseHandle(); $d.Dispose() }
+}
+
+function Save-Folder {
+    $folder = $SettingsWindow.FindName("SFolder").Text.Trim().Trim('"').Trim().TrimEnd('\')
+    if ($folder -ieq $Root.TrimEnd('\')) { $SettingsWindow.Close(); return }
+    $problem = Get-FolderProblem $folder
+    if ($problem) { Show-FolderProblem $problem; return }
+    try { $installed = Set-InstalledFolder $folder }
+    catch {
+        Write-Log "shared folder not changed to ${folder}: $_"
+        Show-FolderProblem "Nothing was changed: Windows refused to update the logon task. $($_.Exception.Message)"
+        return
+    }
+    Write-Log "shared folder changed from $Root to $folder"
+    $SettingsWindow.Close()
+    if (-not $installed) {
+        [void](Show-Confirm "Gjallarhorn is not installed on this PC" ("It switches to the new folder now, but only until it is closed. " +
+                "To keep it, run install-gjallarhorn.cmd in the app folder there.") "OK" -Info)
+    }
+    Stop-Gjallarhorn -Restart -Folder $folder
+}
+
+function Show-Settings {
+    if ($SettingsWindow) { [void]$SettingsWindow.Activate(); return }
+    $w = New-Window $SettingsXaml
+    $script:SettingsWindow = $w
+    $w.FindName("SFolder").Text = $Root
+    $w.FindName("SFolder").Add_TextChanged({ Show-FolderProblem "" })
+    $w.FindName("SBrowse").Add_Click({ Select-Folder })
+    $w.FindName("SSave").Add_Click({ Save-Folder })
+    $w.FindName("SCancel").Add_Click({ $SettingsWindow.Close() })
+    $w.Add_KeyDown({ param($x, $e) if ($e.Key -eq "Escape") { $x.Close() } })
+    if ($Inbox -and $Inbox.IsVisible -and $Inbox.WindowState -ne "Minimized") {
+        $w.Owner = $Inbox
+        $w.WindowStartupLocation = "CenterOwner"
+    }
+    try { [void]$w.ShowDialog() } finally { $script:SettingsWindow = $null }
+}
+
 $Card = $null                                           # the one card window
 $Deck = New-Object System.Collections.ArrayList         # the alerts the card steps through
 $Pos = 0
@@ -968,6 +1095,9 @@ $InboxXaml = @"
           <DockPanel LastChildFill="False">
             <Button x:Name="Restart" DockPanel.Dock="Left" Style="{StaticResource Ghost}" Content="&#x21BB;  Restart"
                     ToolTip="Restart Gjallarhorn (also picks up a new version from the share)"/>
+            <Button x:Name="Settings" DockPanel.Dock="Left" Style="{StaticResource Ghost}" Content="&#xE713;"
+                    FontFamily="Segoe MDL2 Assets" FontSize="14" AutomationProperties.Name="Settings"
+                    ToolTip="Settings: the shared folder Gjallarhorn reads"/>
             <Button x:Name="Quit" DockPanel.Dock="Right" Style="{StaticResource Ghost}" Content="Quit"
                     ToolTip="Stop Gjallarhorn: no more alerts until it is started again"/>
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="0,0,6,0" VerticalAlignment="Center">
@@ -1705,6 +1835,7 @@ function New-Inbox {
         })
     (Get-InboxControl "Mute").Add_Click({ Switch-Mute; Update-Inbox })
     (Get-InboxControl "Restart").Add_Click({ Stop-Gjallarhorn -Restart })
+    (Get-InboxControl "Settings").Add_Click({ Show-Settings })
     (Get-InboxControl "Quit").Add_Click({ Stop-Gjallarhorn })
     $w.Add_KeyDown({
             param($x, $e)
@@ -1824,12 +1955,13 @@ $MuteItem = $Menu.Items.Add("Pause pop-ups for 1 hour", $null, { Switch-Mute; if
 [void]$Menu.Items.Add("Show a test pop-up", $null, { Show-TestPopUp })
 $SoundItem = $Menu.Items.Add("Alarm sound", $null, { Set-Alarm (-not $State.sound) })
 [void]$Menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
+[void]$Menu.Items.Add("Settings...", $null, { Show-Settings })
 [void]$Menu.Items.Add("Restart Gjallarhorn", $null, { Stop-Gjallarhorn -Restart })
 [void]$Menu.Items.Add("Quit Gjallarhorn", $null, { Stop-Gjallarhorn })
 
 # Quit (after asking: no alerts until it is started again), or restart: a new copy from the share
-# with the same settings, which also picks up a new version.
-function Stop-Gjallarhorn([switch]$Restart) {
+# with the same settings, which also picks up a new version. -Folder: from that shared folder instead.
+function Stop-Gjallarhorn([switch]$Restart, [string]$Folder = "") {
     if (-not $Restart) {
         $sure = Show-Confirm "Quit Gjallarhorn?" ("No alerts will pop up on this PC until it is started again: " +
             "Start menu > Gjallarhorn, or the next logon. To get it out of the way instead, just close the window.") "Quit" -Danger
@@ -1840,7 +1972,9 @@ function Stop-Gjallarhorn([switch]$Restart) {
     $Tray.Visible = $false
     if ($Restart) {
         try { $Mutex.ReleaseMutex(); $Mutex.Dispose() } catch {}
-        $argv = "-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Root `"$Root`" " +
+        $from = if ($Folder) { $Folder } else { $Root }
+        $file = if ($Folder) { Join-Path $Folder "app\gjallarhorn.ps1" } else { $PSCommandPath }
+        $argv = "-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$file`" -Root `"$from`" " +
             "-PollSeconds $PollSeconds -LookbackDays $LookbackDays -StateDir `"$StateDir`""
         if ($Desk) { $argv += " -Desk `"$Desk`"" }
         if ($NoSound) { $argv += " -NoSound" }
