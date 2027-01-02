@@ -47,7 +47,9 @@ which is Windows PowerShell so traders install nothing.
   Heimdalls (a PC, a server) can write to one share without their run numbers
   colliding, and each records only its own acknowledgements. The share, not HTTP, joins them: trader PCs never talk to Huginn, so no
   proxy is in the way, and a share blip loses nothing on either side. The app
-  is published from Bifrost into `<share>/app`; see *Gjallarhorn* below.
+  is published from Bifrost into `<share>/app`, with a `config.json` saying where
+  the alerts are; running apps read it again when it changes, so the alerts can
+  move while the app stays where PCs start it; see *Gjallarhorn* below.
 
 Why an API rather than a shared database: a test run must execute where the
 connections and scripts live, which is wherever Huginn runs, and one writer

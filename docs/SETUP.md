@@ -397,6 +397,7 @@ writes acknowledgements back.
   alerts\<YYYY-MM-DD>\<id>.json       one per firing, written by Huginn
   acks\<id>\<user>.json               one per acknowledgement, written by the traders' app
   app\                                the trader app (and its horn sounds), published from Bifrost
+  app\config.json                     where the alerts are, written by Huginn
   sounds\<name>.wav                   sounds uploaded from Bifrost
 ```
 
@@ -414,14 +415,14 @@ every trader gets the pop-ups of all of them.
    acknowledgements only after the alert itself (an older `keep_days` setting
    is read as that many days).
 2. **Publish the app**: copies Gjallarhorn into the folder's `app` subfolder.
+   It also writes `config.json` there, which tells the app where the alerts are.
    Publish again after an upgrade: traders get the new version at their next
    logon, or when they press Restart.
 3. **Send a test pop-up**: pick its severity (you hear its sound), and send it
    to every trader or to chosen groups or Windows user names.
 4. **On each trader's PC**, once, as that trader (no admin rights):
-   double-click `install-gjallarhorn.cmd` in the folder's `app` subfolder. It
-   asks for the shared folder only (the one set in step 1; Enter keeps the
-   folder the `app` folder is in). Or in one line, as Bifrost shows it:
+   double-click `install-gjallarhorn.cmd` in the folder's `app` subfolder.
+   Or in one line, as Bifrost shows it:
 
    ```bat
    "\\fileserver\share\Heimdall\Gjallarhorn\app\install-gjallarhorn.cmd" "\\fileserver\share\Heimdall\Gjallarhorn"
@@ -429,8 +430,7 @@ every trader gets the pop-ups of all of them.
 
    It checks the folder can be reached, adds a scheduled task that starts
    Gjallarhorn at every logon, and a *Gjallarhorn* entry in the Start menu,
-   with its horn icon. A sample pop-up shows when it is done. Run it again to
-   change the folder. Next to it:
+   with its horn icon. A sample pop-up shows when it is done. Next to it:
 
    | File | What it does |
    |---|---|
@@ -439,9 +439,16 @@ every trader gets the pop-ups of all of them.
    | `uninstall-gjallarhorn.cmd` | quits it and stops it starting at logon (removes the task and the Start menu entry) |
 
    There is no other setting on the trader's side: Gjallarhorn reads the
-   folder it was installed with. If a test pop-up does not show, open
+   folder named in `config.json`, and shows it read-only behind the gear. If a test pop-up does not show, open
    `%LOCALAPPDATA%\Gjallarhorn\gjallarhorn.log`: each start says which
    folder it uses.
+
+   **To move the alerts to another folder**, change **Shared folder** in Bifrost
+   and save: Huginn rewrites `config.json` and every running Gjallarhorn follows
+   within seconds. Copy `alerts`, `acks`, `sounds` and `users` there first to keep
+   what is waiting. The `app` folder stays where it was first published, since
+   every PC starts Gjallarhorn from it: do not remove it. Every other Heimdall
+   writing to the old folder needs the new one in its own Bifrost.
 5. **Groups of traders** (Settings → Gjallarhorn): name a group and pick its
    members by Windows user name. A few minutes after Gjallarhorn starts on a
    PC, that trader shows up in *Traders running Gjallarhorn* (with the PC, when

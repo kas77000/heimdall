@@ -14,6 +14,8 @@ for %%I in ("%~dp0..") do set "HERE=%%~fI"
 set "ROOT=%~1"
 set "DESK=%~2"
 if not "%~1"=="" goto install
+rem Published by Heimdall: config.json says which folder, nothing to ask.
+if exist "%~dp0config.json" goto install
 
 echo Gjallarhorn - Heimdall's alerts on this screen
 echo.

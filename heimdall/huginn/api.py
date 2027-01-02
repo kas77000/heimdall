@@ -610,6 +610,14 @@ def create_app(store: Muninn, engine: Engine, cfg: Config, lifespan=None) -> Fas
             # Groups change only through /gjallarhorn/groups: a form saving the folder or
             # the sounds (with what it read earlier) never undoes a change to them.
             g["groups"] = current.get("groups") or {}
+            # The app stays where traders' PCs start it; only the alerts move.
+            g["app_dir"] = current.get("app_dir") or ""
+            was, root = gjallarhorn.Settings.from_store(store.settings()), str(g.get("root") or "").strip()
+            if was.configured and root and root != was.root:
+                try:
+                    g["app_dir"] = gjallarhorn.move(was, root)
+                except OSError as exc:
+                    raise HTTPException(422, f"nothing changed, the folder could not be moved: {exc}")
             allowed["gjallarhorn"] = g
         store.set_settings(allowed)
         store.log_event(who, "settings changed", detail=", ".join(sorted(allowed)))

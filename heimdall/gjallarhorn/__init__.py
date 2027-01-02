@@ -8,8 +8,13 @@ Huginn records on the run.
     <root>/alerts/<YYYY-MM-DD>/<id>.json        one per notification (UTC day)
     <root>/acks/<id>/<user>.json                one per acknowledgement
     <root>/app/                                 the trader app, published from Bifrost
+    <root>/app/config.json                      where <root> is: the app follows it
     <root>/sounds/<name>.wav                    sounds uploaded from Bifrost
     <root>/users/<user>.json                    each trader running Gjallarhorn, refreshed while it runs
+
+Traders' PCs start the app from the folder it was first published to, so that one
+stays when the alerts move: ``app_dir`` keeps it, and its ``config.json`` is what
+sends every running Gjallarhorn to the new ``<root>``.
 
 Groups of traders are kept in Heimdall (Settings, Gjallarhorn): a pop-up for a
 group lists the group's members in ``recipients``, so a PC only needs to know
@@ -30,6 +35,7 @@ import os
 import re
 import shutil
 import socket
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -77,6 +83,7 @@ class Settings:
     ttl_hours: int = TTL_HOURS                # a pop-up leaves every list this long after it fired
     sounds: Optional[dict] = None             # severity -> sound; Gjallarhorn's horns by default
     groups: Optional[dict] = None             # group name -> Windows user names
+    app_dir: str = ""                         # where the app is published, once the alerts moved away from it
     instance: str = ""                        # this Heimdall's tag (its database's), in every pop-up id
 
     def expires(self, at: datetime) -> str:
@@ -93,12 +100,17 @@ class Settings:
     def configured(self) -> bool:
         return bool(self.root.strip())
 
+    @property
+    def app(self) -> Path:
+        return Path(self.app_dir or Path(self.root) / "app")
+
     @classmethod
     def from_store(cls, settings: dict) -> "Settings":
         g = settings.get("gjallarhorn") or {}
         return cls(root=str(g.get("root", "") or "").strip(), ttl_hours=_ttl(g),
                    sounds={k: v for k, v in (g.get("sounds") or {}).items() if k in SEVERITIES},
                    groups=clean_groups(g.get("groups")),
+                   app_dir=str(g.get("app_dir", "") or "").strip(),
                    instance=_SAFE.sub("", str(settings.get("instance") or "")))
 
 
@@ -422,10 +434,11 @@ def clean(settings: Settings, now: Optional[datetime] = None) -> int:
 
 
 def deploy_app(settings: Settings) -> list[str]:
-    """Copy the trader app to ``<root>/app``; traders' PCs run it from there."""
+    """Copy the trader app to its folder, with the config saying where the alerts are;
+    traders' PCs run it from there."""
     if not settings.configured:
         raise RuntimeError("Gjallarhorn has no shared folder (Settings → Gjallarhorn)")
-    dest = Path(settings.root) / "app"
+    dest = settings.app
     dest.mkdir(parents=True, exist_ok=True)
     copied = []
     for name in APP_FILES:
@@ -437,7 +450,32 @@ def deploy_app(settings: Settings) -> list[str]:
             shutil.copyfile(src, tmp)
             os.replace(tmp, target)
             copied.append(name)
+    write_config(settings)
     return copied
+
+
+def write_config(settings: Settings) -> None:
+    """Tell every Gjallarhorn where the alerts are: they read it again when it changes."""
+    for left in range(9, -1, -1):
+        try:
+            return _write_json(settings.app / "config.json", {"root": settings.root})
+        except PermissionError:             # a trader's PC is reading it right now
+            if not left:
+                raise
+            time.sleep(0.1)
+
+
+def move(current: Settings, root: str) -> str:
+    """The alerts go to another folder: point the published app there. Returns the folder the
+    app stays in ("" when it was never published). Raises OSError, with nothing changed, when
+    the new folder cannot be written."""
+    new = Settings(root=root, app_dir=str(current.app))
+    if not (new.app / "gjallarhorn.ps1").is_file():
+        return current.app_dir
+    _write_json(Path(root) / "alerts" / ".probe.json", {})
+    (Path(root) / "alerts" / ".probe.json").unlink()
+    write_config(new)
+    return new.app_dir
 
 
 # -- sounds ----------------------------------------------------------------------------
@@ -496,19 +534,21 @@ def install_command(settings: Settings) -> str:
     """What a trader runs once: the .cmd on the share, given the folder. Who gets
     which alerts is set in Bifrost (groups), not on the PC."""
     root = settings.root.rstrip("\\/") if settings.configured else r"\\server\share\Gjallarhorn"
-    return f'"{root}\\app\\install-gjallarhorn.cmd" "{root}"'
+    app = settings.app_dir.rstrip("\\/") or f"{root}\\app"
+    return f'"{app}\\install-gjallarhorn.cmd" "{root}"'
 
 
 def status(settings: Settings, now: Optional[datetime] = None) -> dict:
     now = now or datetime.now(timezone.utc)
     out = {"configured": settings.configured, "root": settings.root, "reachable": False,
-           "app_published": False, "today": 0, "install": install_command(settings)}
+           "app_published": False, "today": 0, "install": install_command(settings),
+           "app": str(settings.app) if settings.configured else ""}
     if not settings.configured:
         return out
     root = Path(settings.root)
     try:
         out["reachable"] = root.is_dir()
-        out["app_published"] = (root / "app" / "gjallarhorn.ps1").is_file()
+        out["app_published"] = (settings.app / "gjallarhorn.ps1").is_file()
         today = root / "alerts" / f"{now:%Y-%m-%d}"
         out["today"] = sum(1 for _ in today.glob("*.json")) if today.is_dir() else 0
     except OSError:

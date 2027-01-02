@@ -4,9 +4,7 @@ GJALLARHORN - Heimdall's alerts on a trader's screen
 Nothing to install: Windows PowerShell and WPF are part of Windows.
 
 Set it up on a trader's PC (once, as that trader, no admin rights):
-double-click install-gjallarhorn.cmd in this folder. It asks for the shared
-folder Heimdall writes the alerts to: the one in Bifrost, Settings >
-Gjallarhorn (Enter keeps the folder this app folder is in). Or in one line:
+double-click install-gjallarhorn.cmd in this folder. Or in one line:
 
     "\\server\share\Gjallarhorn\app\install-gjallarhorn.cmd" "\\server\share\Gjallarhorn"
 
@@ -23,11 +21,12 @@ Gjallarhorn then starts at every logon. The other command files here:
     uninstall-gjallarhorn.cmd   quit it and stop it starting at logon
                                 (install-gjallarhorn.cmd puts it back)
 
-To change the folder: the gear at the bottom of the list, or Settings in the
-icon's menu. Browse to the new one (or paste its path), then Save and restart.
-The new folder must already hold the app (Publish the app in Bifrost). Do it
-while the old folder still exists: Gjallarhorn starts from there. If it is
-gone, run install-gjallarhorn.cmd from the new folder instead.
+The folder the alerts are read from is in config.json, here, next to the app.
+Heimdall writes it: change the folder in Bifrost (Settings > Gjallarhorn) and
+every running Gjallarhorn follows within seconds, nothing to do on the PCs.
+Traders see it, read-only, behind the gear at the bottom of the list.
+This app folder itself must stay where it is: every PC starts Gjallarhorn
+from it.
 
 What the trader gets:
   * one card at the bottom right, never a stack: it shows the most serious

@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import subprocess
+import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -283,41 +284,66 @@ def test_the_trader_app_parses_and_stays_ascii():
         assert out.stdout.strip() == "0", out.stdout + out.stderr
 
 
-def _call(tmp_path, *lines: str) -> list[str]:
-    """Run lines of PowerShell with the app's own functions, without starting the app."""
-    script = tmp_path / "call.ps1"
-    script.write_text("\n".join([
-        "$ErrorActionPreference = 'Stop'",
-        f"$ast = [System.Management.Automation.Language.Parser]::ParseFile('{gjallarhorn.APP_DIR / 'gjallarhorn.ps1'}', [ref]$null, [ref]$null)",
-        "foreach ($f in $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) {",
-        "    if (@('Get-FolderProblem', 'Get-MovedArguments') -contains $f.Name) { . ([scriptblock]::Create($f.Extent.Text)) }",
-        "}", *lines]), encoding="utf-8")
-    out = subprocess.run([POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
-                         capture_output=True, text=True, timeout=60)
-    assert out.returncode == 0, out.stdout + out.stderr
-    return out.stdout.splitlines()
+def test_moving_the_alerts_keeps_the_app_and_points_it_to_the_new_folder(store, engine, share, huginn, tmp_path):
+    huginn.post("/gjallarhorn/deploy", {})
+    config = share / "app" / "config.json"
+    assert json.loads(config.read_text(encoding="utf-8")) == {"root": str(share)}
+    new = tmp_path / "moved"
+    g = huginn.get("/settings")["gjallarhorn"]
+    huginn.put("/settings", {"gjallarhorn": g | {"root": str(new)}})
+    assert json.loads(config.read_text(encoding="utf-8")) == {"root": str(new)}
+    assert list((new / "alerts").iterdir()) == []                       # the write check leaves nothing
+    # Publishing again still goes where traders' PCs start it, even from a form read before the move.
+    huginn.put("/settings", {"gjallarhorn": g | {"root": str(new), "ttl_hours": 5}})
+    config.unlink()
+    r = huginn.post("/gjallarhorn/deploy", {})
+    assert json.loads(config.read_text(encoding="utf-8")) == {"root": str(new)}
+    assert not (new / "app").exists() and r["install"].startswith(f'"{share}')
+    status = huginn.get("/gjallarhorn")
+    assert status["app_published"] and status["app"] == str(share / "app") and status["root"] == str(new)
+
+
+def test_a_folder_that_cannot_be_written_changes_nothing(store, engine, share, huginn, tmp_path):
+    huginn.post("/gjallarhorn/deploy", {})
+    blocked = tmp_path / "a-file"
+    blocked.write_text("x")
+    with pytest.raises(Exception, match="nothing changed"):
+        huginn.put("/settings", {"gjallarhorn": {"root": str(blocked)}})
+    assert huginn.get("/settings")["gjallarhorn"]["root"] == str(share)
+    assert json.loads((share / "app" / "config.json").read_text(encoding="utf-8")) == {"root": str(share)}
 
 
 @pytest.mark.skipif(not POWERSHELL, reason="Windows PowerShell only")
-def test_moving_folder_rewrites_the_logon_command_and_keeps_the_rest(tmp_path):
-    old = (r'-WindowStyle Hidden -NoProfile -STA -ExecutionPolicy Bypass -File "\\old\share\Gj\app\gjallarhorn.ps1" '
-           r'-Root "\\old\share\Gj" -Desk "Equities,FX" -Open')
-    (new,) = _call(tmp_path, f"Get-MovedArguments '{old}' " + r"'\\new\desk$\My Gj'")
-    assert new == (r'-WindowStyle Hidden -NoProfile -STA -ExecutionPolicy Bypass -File "\\new\desk$\My Gj\app\gjallarhorn.ps1" '
-                   r'-Root "\\new\desk$\My Gj" -Desk "Equities,FX" -Open')
-
-
-@pytest.mark.skipif(not POWERSHELL, reason="Windows PowerShell only")
-def test_only_a_gjallarhorn_folder_can_be_chosen(share, tmp_path):
-    share.mkdir(parents=True, exist_ok=True)
-    empty = tmp_path / "empty"
-    empty.mkdir()
-    gjallarhorn.deploy_app(gjallarhorn.Settings(root=str(share)))
-    before = sorted(x.name for x in share.iterdir())
-    out = _call(tmp_path, *(f"'[' + (Get-FolderProblem '{d}') + ']'" for d in ("", tmp_path / "gone", empty, share)))
-    assert "Choose a folder" in out[0] and "cannot be reached" in out[1] and "no app" in out[2]
-    assert out[3] == "[]"
-    assert sorted(x.name for x in share.iterdir()) == before            # the write check leaves nothing
+def test_a_running_gjallarhorn_follows_the_config_to_the_new_folder(share, tmp_path):
+    old, new = gjallarhorn.Settings(root=str(share)), gjallarhorn.Settings(root=str(tmp_path / "new \u00e9"))
+    gjallarhorn.deploy_app(old)
+    now = datetime.now(timezone.utc)
+    gjallarhorn.publish(old, gjallarhorn.payload(_alert(), _fired(), "trigger", 1, now))
+    for run in (1, 2):                                                  # 1 was copied over, 2 is new there
+        gjallarhorn.publish(new, gjallarhorn.payload(_alert(), _fired(), "trigger", run, now))
+    # -Root, as in every logon task installed before the config existed, does not hold it back.
+    p = subprocess.Popen([POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                          str(share / "app" / "gjallarhorn.ps1"), "-DryRun", "-PollSeconds", "1",
+                          "-Root", str(share), "-StateDir", str(tmp_path / "state")],
+                         stdout=subprocess.PIPE, text=True)
+    stop = threading.Timer(60, p.kill)
+    stop.start()
+    try:
+        popped = []
+        for line in p.stdout:
+            e = json.loads(line)
+            if e["event"] == "popup":
+                popped.append(e["id"])
+            if e["event"] == "pending" and popped == ["1"]:
+                gjallarhorn.move(old, new.root)
+            if "2" in popped:
+                break
+    finally:
+        stop.cancel()
+        p.kill()
+        p.wait()
+    assert popped == ["1", "2"]                                         # no restart, and 1 does not pop twice
+    assert list((Path(new.root) / "users").glob("*.json"))
 
 
 # -- severity and sound ----------------------------------------------------------------

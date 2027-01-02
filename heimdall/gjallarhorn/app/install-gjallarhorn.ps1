@@ -17,7 +17,7 @@ It adds a scheduled task that starts Gjallarhorn, hidden, at every logon, and a
 the copy on the share, so publishing a new version from Bifrost updates
 everyone at their next logon.
 
-    -Root        the shared folder Heimdall writes the alerts to: the one in
+    -Root        only without a config.json next to this script (Heimdall writes it): the shared folder Heimdall writes the alerts to: the one in
                  Bifrost, Settings, Gjallarhorn (default: the folder above this script's)
     -Desk        optional, the old way: desks this PC is for, comma separated
                  ("Equities,Rates"); an alert for one of these names pops up here too
@@ -81,11 +81,16 @@ if ($Start) {
 $Root = $Root.Trim().Trim('"').Trim().TrimEnd('\')
 if (-not $Root) { $Root = Split-Path -Parent $PSScriptRoot }
 $Desk = $Desk.Trim()
+# Published by Heimdall: config.json next to this script says which folder, and the app runs from here
+# (the alerts can move to another folder, the app stays).
+$config = Join-Path $PSScriptRoot "config.json"
+$published = Test-Path $config
+if ($published) { $Root = ([string]([IO.File]::ReadAllText($config) | ConvertFrom-Json).root).Trim() }
 if (-not [IO.Directory]::Exists($Root)) {
     Fail "The shared folder $Root cannot be reached from this PC. Check the path (the one in Bifrost, Settings, Gjallarhorn) and that you can open it in Explorer."
 }
 # Run the copy on the share when Bifrost published it there, so new versions reach this PC.
-$script = Join-Path $Root "app\gjallarhorn.ps1"
+$script = if ($published) { Join-Path $PSScriptRoot "gjallarhorn.ps1" } else { Join-Path $Root "app\gjallarhorn.ps1" }
 if (-not (Test-Path $script)) {
     $script = Join-Path $PSScriptRoot "gjallarhorn.ps1"
     if (-not (Test-Path $script)) { Fail "gjallarhorn.ps1 is neither in $Root\app nor next to this installer." }

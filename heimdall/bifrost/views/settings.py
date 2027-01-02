@@ -238,7 +238,9 @@ def _gjallarhorn() -> None:
     with st.form("gjallarhorn", border=True):
         a, b = st.columns([3, 1])
         root = a.text_input("Shared folder", value=g.get("root", ""),
-                            placeholder=r"\\fileserver\share\Heimdall\Gjallarhorn")
+                            placeholder=r"\\fileserver\share\Heimdall\Gjallarhorn",
+                            help="Where the alerts are written. Change it and every running Gjallarhorn "
+                                 "follows within seconds; the app itself stays where it was published.")
         ttl = b.number_input("Alerts stay for (hours)", min_value=1, max_value=gjallarhorn.MAX_TTL_HOURS,
                              value=gjallarhorn.Settings.from_store(settings).ttl_hours,
                              help="A pop-up leaves every trader's list this long after it fired, acknowledged "
@@ -260,11 +262,15 @@ def _gjallarhorn() -> None:
     else:
         st.caption(f":material/check_circle: Reachable · {status['today']} alert(s) written today · app "
                    + ("published" if status.get("app_published") else "**not published yet**"))
+    if not status["root"].startswith("\\\\"):
+        st.warning("Every trader's PC uses this exact path. Prefer a network path starting with `\\\\`: a drive "
+                   "letter may not exist, or be another folder, on their PC.", icon=":material/warning:")
     a, b = st.columns(2)
     with a.container(border=True):
         st.markdown("**1. Publish the app to the share**")
-        st.caption("Copies Gjallarhorn into the folder's `app` subfolder. Publishing again updates every trader "
-                   "at their next logon (or when they press Restart).")
+        st.caption(f"Copies Gjallarhorn and the folder above to `{status['app']}`, where traders' PCs start it: "
+                   "keep that folder. Publishing again updates every trader at their next logon (or when they "
+                   "press Restart).")
         if st.button("Publish the app", icon=":material/upload:", key="gj_deploy"):
             r = c.call(lambda: c.huginn().post("/gjallarhorn/deploy", {}))
             if r:
@@ -273,7 +279,7 @@ def _gjallarhorn() -> None:
         st.markdown("**2. Send a test pop-up**")
         _test_pop_up()
     st.markdown("**3. On each trader's PC**, once, as that trader (no admin rights): double-click "
-                "`install-gjallarhorn.cmd` in the folder's `app` subfolder (it asks for the folder), or run:")
+                "`install-gjallarhorn.cmd` in the app folder, or run:")
     st.code(status.get("install", ""), language="bat")
     st.caption("Gjallarhorn then starts at every logon, and the trader's Windows user name shows up below within "
                "a few minutes. Next to it: `start-gjallarhorn.cmd`, `stop-gjallarhorn.cmd` (until the next logon) "
