@@ -196,6 +196,17 @@ def test_settings_gjallarhorn(wired, store, tmp_path):
     assert store.get_setting("gjallarhorn")["root"] == str(tmp_path / "gj")
     _button(at, "Publish the app").click().run()
     assert (tmp_path / "gj" / "app" / "gjallarhorn.ps1").is_file()
+    users = tmp_path / "gj" / "users"
+    users.mkdir()
+    (users / "ann.json").write_text('{"user": "ann"}', encoding="utf-8")                     # an older version
+    (users / "bob.json").write_text('{"user": "bob", "app": "C:/elsewhere"}', encoding="utf-8")
+    next(t for t in at.text_input if t.label == "App folder").set_value(str(tmp_path / "app2"))
+    _button(at, "Save").click().run()
+    assert not at.exception, at.exception
+    assert (tmp_path / "app2" / "gjallarhorn.ps1").is_file()
+    warned = [w.value for w in at.warning]
+    assert any("restart" in w and w.endswith(": ann") for w in warned)
+    assert any("another folder" in w and w.endswith(": bob") for w in warned)
     _button(at, "Send a warning test to every trader").click().run()
     assert not at.exception, at.exception
     (sent,) = (tmp_path / "gj" / "alerts").rglob("*.json")

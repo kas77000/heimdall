@@ -25,8 +25,9 @@ The folder the alerts are read from is in config.json, here, next to the app.
 Heimdall writes it: change the folder in Bifrost (Settings > Gjallarhorn) and
 every running Gjallarhorn follows within seconds, nothing to do on the PCs.
 Traders see it, read-only, behind the gear at the bottom of the list.
-This app folder itself must stay where it is: every PC starts Gjallarhorn
-from it.
+This app folder can move too: change it in Bifrost, not in Explorer. Heimdall
+copies the app there and every PC starts it from the new place. Keep the old
+one until Bifrost says nobody starts Gjallarhorn from it any more.
 
 What the trader gets:
   * one card at the bottom right, never a stack: it shows the most serious

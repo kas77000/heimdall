@@ -8,13 +8,14 @@ Huginn records on the run.
     <root>/alerts/<YYYY-MM-DD>/<id>.json        one per notification (UTC day)
     <root>/acks/<id>/<user>.json                one per acknowledgement
     <root>/app/                                 the trader app, published from Bifrost
-    <root>/app/config.json                      where <root> is: the app follows it
+    <root>/app/config.json                      where <root> and the app are: the app follows it
     <root>/sounds/<name>.wav                    sounds uploaded from Bifrost
     <root>/users/<user>.json                    each trader running Gjallarhorn, refreshed while it runs
 
-Traders' PCs start the app from the folder it was first published to, so that one
-stays when the alerts move: ``app_dir`` keeps it, and its ``config.json`` is what
-sends every running Gjallarhorn to the new ``<root>``.
+The alerts and the app can each move to another folder. Traders' PCs start the app
+from ``app_dir`` and follow its ``config.json``; when the app moves, the folders it
+left (``old_apps``) keep a ``config.json`` pointing to the new one, for the PCs that
+were off.
 
 Groups of traders are kept in Heimdall (Settings, Gjallarhorn): a pop-up for a
 group lists the group's members in ``recipients``, so a PC only needs to know
@@ -83,7 +84,8 @@ class Settings:
     ttl_hours: int = TTL_HOURS                # a pop-up leaves every list this long after it fired
     sounds: Optional[dict] = None             # severity -> sound; Gjallarhorn's horns by default
     groups: Optional[dict] = None             # group name -> Windows user names
-    app_dir: str = ""                         # where the app is published, once the alerts moved away from it
+    app_dir: str = ""                         # where the app is published, when not <root>/app
+    old_apps: tuple = ()                      # where it was before: PCs that were off still start from there
     instance: str = ""                        # this Heimdall's tag (its database's), in every pop-up id
 
     def expires(self, at: datetime) -> str:
@@ -111,6 +113,7 @@ class Settings:
                    sounds={k: v for k, v in (g.get("sounds") or {}).items() if k in SEVERITIES},
                    groups=clean_groups(g.get("groups")),
                    app_dir=str(g.get("app_dir", "") or "").strip(),
+                   old_apps=tuple(str(x) for x in g.get("old_apps") or () if x),
                    instance=_SAFE.sub("", str(settings.get("instance") or "")))
 
 
@@ -182,6 +185,7 @@ def users(settings: Settings, now: Optional[datetime] = None) -> list[dict]:
             continue
         out.append({"user": str(u.get("user") or f.stem), "machine": str(u.get("machine") or ""),
                     "desks": [str(x) for x in (u.get("desks") or []) if x], "version": str(u.get("version") or ""),
+                    "app": str(u.get("app") or ""),          # "" from a version that cannot follow a move
                     "seen": seen.isoformat(timespec="seconds"),
                     "running": (now - seen) < timedelta(minutes=USER_FRESH_MINUTES)})
     return sorted(out, key=lambda u: u["user"].lower())
@@ -454,28 +458,52 @@ def deploy_app(settings: Settings) -> list[str]:
     return copied
 
 
-def write_config(settings: Settings) -> None:
-    """Tell every Gjallarhorn where the alerts are: they read it again when it changes."""
+def _point(folder: Path, settings: Settings) -> None:
     for left in range(9, -1, -1):
         try:
-            return _write_json(settings.app / "config.json", {"root": settings.root})
+            return _write_json(folder / "config.json", {"root": settings.root, "app": str(settings.app)})
         except PermissionError:             # a trader's PC is reading it right now
             if not left:
                 raise
             time.sleep(0.1)
 
 
-def move(current: Settings, root: str) -> str:
-    """The alerts go to another folder: point the published app there. Returns the folder the
-    app stays in ("" when it was never published). Raises OSError, with nothing changed, when
-    the new folder cannot be written."""
-    new = Settings(root=root, app_dir=str(current.app))
-    if not (new.app / "gjallarhorn.ps1").is_file():
-        return current.app_dir
-    _write_json(Path(root) / "alerts" / ".probe.json", {})
-    (Path(root) / "alerts" / ".probe.json").unlink()
+def write_config(settings: Settings) -> None:
+    """Tell every Gjallarhorn where the alerts and the app are: they read it again when it
+    changes. The folders the app left say so too, as long as they exist."""
+    _point(settings.app, settings)
+    for old in map(Path, settings.old_apps):
+        try:
+            if (old / "gjallarhorn.ps1").is_file():
+                _point(old, settings)
+        except OSError:
+            continue
+
+
+def same_folder(a, b) -> bool:
+    return os.path.normcase(os.path.normpath(str(a))) == os.path.normcase(os.path.normpath(str(b)))
+
+
+def move(current: Settings, root: str, app: str = "") -> dict:
+    """The alerts, the app or both go to another folder: publish the app there if it moves, and
+    point every Gjallarhorn to them. Returns the ``app_dir`` and ``old_apps`` to keep. Raises
+    OSError, with no Gjallarhorn sent anywhere, when a new folder cannot be written."""
+    app = "" if not app or same_folder(app, current.app) else app
+    if not (current.app / "gjallarhorn.ps1").is_file():             # never published: nobody to tell
+        return {"app_dir": app or current.app_dir, "old_apps": list(current.old_apps)}
+    if root != current.root:
+        probe = Path(root) / "alerts" / ".probe.json"
+        _write_json(probe, {})
+        probe.unlink()
+    new = Settings(root=root, app_dir=app or str(current.app))
+    olds = [x for x in current.old_apps if not same_folder(x, new.app)]
+    if app:
+        deploy_app(new)
+        _point(current.app, new)
+        olds.insert(0, str(current.app))
+    new.old_apps = tuple(olds)
     write_config(new)
-    return new.app_dir
+    return {"app_dir": new.app_dir, "old_apps": olds}
 
 
 # -- sounds ----------------------------------------------------------------------------

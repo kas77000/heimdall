@@ -53,10 +53,17 @@ function Write-Log([string]$msg) {
     try { [IO.File]::AppendAllText($LogFile, $line + "`r`n", $Utf8) } catch {}
 }
 
-# -- which folder: config.json next to this script, written by Heimdall --------------------
+# -- which folders: config.json next to the app, written by Heimdall -----------------------
+# It says where the alerts are (root) and where the app is (app). Either can move: a running
+# Gjallarhorn follows, and makes this PC start the app from its new place from now on.
 
-$ConfigFile = Join-Path $PSScriptRoot "config.json"
+$AppDir = $PSScriptRoot
+$ConfigFile = Join-Path $AppDir "config.json"
 $ConfigStamp = 0
+$WantedApp = ""
+$MoveRetry = [DateTime]::MinValue
+$TaskName = "Heimdall Gjallarhorn"        # as in install-gjallarhorn.ps1
+$Shortcut = Join-Path ([Environment]::GetFolderPath("Programs")) "Gjallarhorn.lnk"
 
 function Set-Root([string]$folder) {
     $script:Root = $folder
@@ -64,17 +71,59 @@ function Set-Root([string]$folder) {
     $script:AcksDir = Join-Path $folder "acks"
 }
 
-# Follow config.json: read at the start, then again whenever it changes, so moving the alerts
-# needs nothing from the trader. Missing or unreadable for a moment: the folder stays, next pass retries.
-function Update-Root {
+# A command line of the logon task or the Start menu entry, with the folders changed in it.
+function Get-MovedArguments([string]$arguments, [string]$app, [string]$folder) {
+    $file = (Join-Path $app "gjallarhorn.ps1").Replace('$', '$$')       # $ is special in a -replace
+    $to = $folder.Replace('$', '$$')
+    return $arguments -replace '-File "[^"]*"', "-File `"$file`"" -replace '-Root "[^"]*"', "-Root `"$to`""
+}
+
+# The next logon and the Start menu start the app from there. Nothing to do when not installed.
+function Set-InstalledApp([string]$app) {
+    $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    if ($task) {
+        $old = $task.Actions[0]
+        $action = New-ScheduledTaskAction -Execute $old.Execute -Argument (Get-MovedArguments $old.Arguments $app $Root)
+        [void](Set-ScheduledTask -TaskName $TaskName -Action $action -ErrorAction Stop)
+    }
+    if (Test-Path $Shortcut) {
+        $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut($Shortcut)
+        $lnk.Arguments = Get-MovedArguments $lnk.Arguments $app $Root
+        $lnk.Save()
+    }
+}
+
+# True when the app was moved. The new place not reachable, or Windows refusing: this PC keeps
+# the old one, and tries again every 5 minutes.
+function Move-App {
+    if (-not $WantedApp -or $WantedApp -ieq $AppDir -or [DateTime]::UtcNow -lt $MoveRetry) { return $false }
+    $script:MoveRetry = [DateTime]::UtcNow.AddMinutes(5)
+    try {
+        if (-not [IO.File]::Exists((Join-Path $WantedApp "gjallarhorn.ps1"))) { throw "no gjallarhorn.ps1 to be found there" }
+        if (-not $DryRun) { Set-InstalledApp $WantedApp }
+    } catch { Write-Log "app not moved to ${WantedApp}, keeping ${AppDir}: $_"; return $false }
+    Write-Log "app folder: $WantedApp (was $AppDir)"
+    $script:AppDir = $WantedApp
+    $script:ConfigFile = Join-Path $AppDir "config.json"
+    $script:ConfigStamp = 0
+    $script:PresenceAt = [DateTime]::MinValue
+    return $true
+}
+
+# Read at the start, then again whenever it changes. Missing or unreadable for a moment: nothing
+# changes, the next pass retries.
+function Read-Config {
     try {
         $stamp = [IO.File]::GetLastWriteTimeUtc($ConfigFile)
         if ($stamp.Year -lt 1980 -or $stamp.Ticks -eq $ConfigStamp) { return }     # 1601: no such file
         # Shared for everything: reading it never stops Heimdall from replacing it.
         $fs = New-Object IO.FileStream($ConfigFile, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]"ReadWrite, Delete")
         try { $text = (New-Object IO.StreamReader($fs, $Utf8)).ReadToEnd() } finally { $fs.Dispose() }
-        $folder = ([string]($text | ConvertFrom-Json).root).Trim()
+        $c = $text | ConvertFrom-Json
+        $script:WantedApp = ([string]$c.app).Trim()
+        $script:MoveRetry = [DateTime]::MinValue
         $script:ConfigStamp = $stamp.Ticks
+        $folder = ([string]$c.root).Trim()
         if (-not $folder -or $folder -ieq $Root) { return }
         Write-Log "alerts folder: $folder (was $Root)"
         Set-Root $folder
@@ -83,9 +132,14 @@ function Update-Root {
     } catch { Write-Log "config.json not read, keeping ${Root}: $_" }
 }
 
+function Update-Config {
+    # Again after a move: the config in the new place is the one to follow.
+    for ($i = 0; $i -lt 5; $i++) { Read-Config; if (-not (Move-App)) { return } }
+}
+
 $Cache = @{}      # file -> @{ stamp; item }
 Set-Root $Root
-Update-Root
+Update-Config
 
 # -- reading the share ----------------------------------------------------------------
 
@@ -229,7 +283,7 @@ function Write-Presence {
         $safe = $User -replace "[^A-Za-z0-9._@-]+", "_"
         $path = Join-Path $d "$safe.json"
         $tmp = Join-Path $d (".$safe." + [guid]::NewGuid().ToString("N").Substring(0, 8) + ".tmp")
-        $json = [ordered]@{ user = $User; machine = $env:COMPUTERNAME; desks = @($Desks);
+        $json = [ordered]@{ user = $User; machine = $env:COMPUTERNAME; desks = @($Desks); app = $AppDir;
             seen = [DateTime]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ss+00:00", $Invariant) } | ConvertTo-Json -Compress
         [IO.File]::WriteAllText($tmp, $json, $Utf8)
         if ([IO.File]::Exists($path)) { [IO.File]::Delete($path) }
@@ -270,7 +324,7 @@ $ShareOk = $true
 
 # One pass: read the share, return the alerts to pop up now.
 function Invoke-Poll {
-    Update-Root
+    Update-Config
     # A share blip must not empty the list: no folder, no change.
     if (-not [IO.Directory]::Exists($Root)) { throw "the shared folder $Root is unreachable" }
     Write-Presence
@@ -895,7 +949,7 @@ $Player = $null
 
 # The file to play: copied to this PC first, so a slow share never delays the sound.
 function Get-SoundFile([string]$name) {
-    if ($name -match '^horn:(info|warning|critical)$') { $src = Join-Path $PSScriptRoot "sounds\horn-$($Matches[1]).wav" }
+    if ($name -match '^horn:(info|warning|critical)$') { $src = Join-Path $AppDir "sounds\horn-$($Matches[1]).wav" }
     elseif ($name -match '^file:([A-Za-z0-9._ -]+\.wav)$') { $src = Join-Path $Root "sounds\$($Matches[1])" }
     else { return $null }
     $dst = Join-Path $SoundCache ($(if ($name -like "file:*") { "custom-" } else { "" }) + [IO.Path]::GetFileName($src))
@@ -1914,7 +1968,8 @@ function Stop-Gjallarhorn([switch]$Restart) {
     $Tray.Visible = $false
     if ($Restart) {
         try { $Mutex.ReleaseMutex(); $Mutex.Dispose() } catch {}
-        $argv = "-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Root `"$Root`" " +
+        $file = Join-Path $AppDir "gjallarhorn.ps1"
+        $argv = "-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$file`" -Root `"$Root`" " +
             "-PollSeconds $PollSeconds -LookbackDays $LookbackDays -StateDir `"$StateDir`""
         if ($Desk) { $argv += " -Desk `"$Desk`"" }
         if ($NoSound) { $argv += " -NoSound" }

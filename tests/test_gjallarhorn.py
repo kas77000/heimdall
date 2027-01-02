@@ -287,20 +287,42 @@ def test_the_trader_app_parses_and_stays_ascii():
 def test_moving_the_alerts_keeps_the_app_and_points_it_to_the_new_folder(store, engine, share, huginn, tmp_path):
     huginn.post("/gjallarhorn/deploy", {})
     config = share / "app" / "config.json"
-    assert json.loads(config.read_text(encoding="utf-8")) == {"root": str(share)}
+    assert json.loads(config.read_text(encoding="utf-8")) == {"root": str(share), "app": str(share / "app")}
     new = tmp_path / "moved"
     g = huginn.get("/settings")["gjallarhorn"]
     huginn.put("/settings", {"gjallarhorn": g | {"root": str(new)}})
-    assert json.loads(config.read_text(encoding="utf-8")) == {"root": str(new)}
+    assert json.loads(config.read_text(encoding="utf-8")) == {"root": str(new), "app": str(share / "app")}
     assert list((new / "alerts").iterdir()) == []                       # the write check leaves nothing
     # Publishing again still goes where traders' PCs start it, even from a form read before the move.
     huginn.put("/settings", {"gjallarhorn": g | {"root": str(new), "ttl_hours": 5}})
     config.unlink()
     r = huginn.post("/gjallarhorn/deploy", {})
-    assert json.loads(config.read_text(encoding="utf-8")) == {"root": str(new)}
+    assert json.loads(config.read_text(encoding="utf-8")) == {"root": str(new), "app": str(share / "app")}
     assert not (new / "app").exists() and r["install"].startswith(f'"{share}')
     status = huginn.get("/gjallarhorn")
     assert status["app_published"] and status["app"] == str(share / "app") and status["root"] == str(new)
+
+
+def test_moving_the_app_publishes_it_there_and_every_old_folder_points_to_it(store, engine, share, huginn, tmp_path):
+    huginn.post("/gjallarhorn/deploy", {})
+    def config(d): return json.loads((d / "config.json").read_text(encoding="utf-8"))
+    def save(**kw): huginn.put("/settings", {"gjallarhorn": huginn.get("/settings")["gjallarhorn"] | kw})
+    a, b, d = share / "app", tmp_path / "b", tmp_path / "d"
+    save(app_dir=str(b))
+    assert (b / "gjallarhorn.ps1").is_file() and config(a) == config(b) == {"root": str(share), "app": str(b)}
+    save(app_dir=str(d), root=str(tmp_path / "alerts2"))                # both at once
+    want = {"root": str(tmp_path / "alerts2"), "app": str(d)}
+    assert config(a) == config(b) == config(d) == want
+    shutil.rmtree(a)                                                    # an old folder removed stays removed
+    save(app_dir=str(b))                                                # and back to a former one
+    assert config(b) == config(d) == want | {"app": str(b)} and not a.exists()
+    assert str(b) not in huginn.get("/settings")["gjallarhorn"]["old_apps"]
+    assert huginn.get("/gjallarhorn")["app"] == str(b)
+    blocked = tmp_path / "file"
+    blocked.write_text("x")
+    with pytest.raises(Exception, match="nothing changed"):
+        save(app_dir=str(blocked))
+    assert config(b)["app"] == str(b) and huginn.get("/gjallarhorn")["app"] == str(b)
 
 
 def test_a_folder_that_cannot_be_written_changes_nothing(store, engine, share, huginn, tmp_path):
@@ -310,7 +332,7 @@ def test_a_folder_that_cannot_be_written_changes_nothing(store, engine, share, h
     with pytest.raises(Exception, match="nothing changed"):
         huginn.put("/settings", {"gjallarhorn": {"root": str(blocked)}})
     assert huginn.get("/settings")["gjallarhorn"]["root"] == str(share)
-    assert json.loads((share / "app" / "config.json").read_text(encoding="utf-8")) == {"root": str(share)}
+    assert json.loads((share / "app" / "config.json").read_text(encoding="utf-8")) == {"root": str(share), "app": str(share / "app")}
 
 
 @pytest.mark.skipif(not POWERSHELL, reason="Windows PowerShell only")
@@ -326,6 +348,7 @@ def test_a_running_gjallarhorn_follows_the_config_to_the_new_folder(share, tmp_p
                           str(share / "app" / "gjallarhorn.ps1"), "-DryRun", "-PollSeconds", "1",
                           "-Root", str(share), "-StateDir", str(tmp_path / "state")],
                          stdout=subprocess.PIPE, text=True)
+    app2 = tmp_path / "app 2"
     stop = threading.Timer(60, p.kill)
     stop.start()
     try:
@@ -336,14 +359,39 @@ def test_a_running_gjallarhorn_follows_the_config_to_the_new_folder(share, tmp_p
                 popped.append(e["id"])
             if e["event"] == "pending" and popped == ["1"]:
                 gjallarhorn.move(old, new.root)
-            if "2" in popped:
+            if popped == ["1", "2"]:                                    # then the app moves too
+                popped.append("moved")
+                gjallarhorn.move(gjallarhorn.Settings(root=new.root, app_dir=str(share / "app")), new.root, str(app2))
+            seen = gjallarhorn.users(new)
+            if popped[-1:] == ["moved"] and seen and seen[0]["app"] == str(app2):
+                shutil.rmtree(share / "app")                            # the old place is not needed any more
+                gjallarhorn.publish(new, gjallarhorn.payload(_alert(), _fired(), "trigger", 3, now))
+                popped.append("removed")
+            if "3" in popped:
                 break
     finally:
         stop.cancel()
         p.kill()
         p.wait()
-    assert popped == ["1", "2"]                                         # no restart, and 1 does not pop twice
+    assert popped == ["1", "2", "moved", "removed", "3"]                                  # no restart, and 1 does not pop twice
     assert list((Path(new.root) / "users").glob("*.json"))
+
+
+@pytest.mark.skipif(not POWERSHELL, reason="Windows PowerShell only")
+def test_moving_the_app_rewrites_the_logon_command_and_keeps_the_rest(tmp_path):
+    old = (r'-WindowStyle Hidden -NoProfile -STA -ExecutionPolicy Bypass -File "\\old\share\Gj\app\gjallarhorn.ps1" '
+           r'-Root "\\old\share\Gj" -Desk "Equities,FX" -Open')
+    script = tmp_path / "call.ps1"
+    script.write_text("\n".join([
+        f"$ast = [System.Management.Automation.Language.Parser]::ParseFile('{gjallarhorn.APP_DIR / 'gjallarhorn.ps1'}', [ref]$null, [ref]$null)",
+        "$f = $ast.Find({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'Get-MovedArguments' }, $false)",
+        ". ([scriptblock]::Create($f.Extent.Text))",
+        f"Get-MovedArguments '{old}' " + r"'\\new\desk$\My app' '\\new\al$1'"]), encoding="utf-8")
+    out = subprocess.run([POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+                         capture_output=True, text=True, timeout=60)
+    assert out.stdout.strip() == (
+        r'-WindowStyle Hidden -NoProfile -STA -ExecutionPolicy Bypass -File "\\new\desk$\My app\gjallarhorn.ps1" '
+        r'-Root "\\new\al$1" -Desk "Equities,FX" -Open'), out.stderr
 
 
 # -- severity and sound ----------------------------------------------------------------

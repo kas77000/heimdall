@@ -235,12 +235,18 @@ def _gjallarhorn() -> None:
     st.caption("Pop-ups on traders' screens. Huginn writes each alert to a folder on the shared drive; "
                "the Gjallarhorn app on each trader's PC (Windows PowerShell, nothing to install) shows it and "
                "writes acknowledgements back. Huginn's account needs to read and write this folder.")
+    status = c.call(lambda: c.huginn().get("/gjallarhorn"))
     with st.form("gjallarhorn", border=True):
         a, b = st.columns([3, 1])
         root = a.text_input("Shared folder", value=g.get("root", ""),
                             placeholder=r"\\fileserver\share\Heimdall\Gjallarhorn",
                             help="Where the alerts are written. Change it and every running Gjallarhorn "
-                                 "follows within seconds; the app itself stays where it was published.")
+                                 "follows within seconds.")
+        app = a.text_input("App folder", value=(status or {}).get("app", ""),
+                           placeholder="the shared folder's app subfolder",
+                           help="Where traders' PCs start Gjallarhorn. Change it here, not in Explorer: the app is "
+                                "copied to the new folder and every running Gjallarhorn makes its PC start from "
+                                "there. Keep the old folder until nobody is listed below as still using it.")
         ttl = b.number_input("Alerts stay for (hours)", min_value=1, max_value=gjallarhorn.MAX_TTL_HOURS,
                              value=gjallarhorn.Settings.from_store(settings).ttl_hours,
                              help="A pop-up leaves every trader's list this long after it fired, acknowledged "
@@ -248,11 +254,10 @@ def _gjallarhorn() -> None:
                                   "are removed after it, never before. Up to a week.")
         if st.form_submit_button("Save", type="primary", icon=":material/save:"):
             keep = {k: v for k, v in g.items() if k != "keep_days"}
-            if c.call(lambda: c.huginn().put("/settings", {"gjallarhorn": keep | {"root": root.strip(),
+            if c.call(lambda: c.huginn().put("/settings", {"gjallarhorn": keep | {"root": root.strip(), "app_dir": app.strip(),
                                                                                  "ttl_hours": int(ttl)}})):
                 st.toast("Gjallarhorn settings saved", icon=":material/check:")
                 st.rerun()
-    status = c.call(lambda: c.huginn().get("/gjallarhorn"))
     if not status or not status.get("configured"):
         st.info("Set the shared folder first.", icon=":material/folder_shared:")
         return
@@ -262,19 +267,20 @@ def _gjallarhorn() -> None:
     else:
         st.caption(f":material/check_circle: Reachable · {status['today']} alert(s) written today · app "
                    + ("published" if status.get("app_published") else "**not published yet**"))
-    if not status["root"].startswith("\\\\"):
-        st.warning("Every trader's PC uses this exact path. Prefer a network path starting with `\\\\`: a drive "
+    if not (status["root"].startswith("\\\\") and status["app"].startswith("\\\\")):
+        st.warning("Every trader's PC uses these exact paths. Prefer network paths starting with `\\\\`: a drive "
                    "letter may not exist, or be another folder, on their PC.", icon=":material/warning:")
     a, b = st.columns(2)
     with a.container(border=True):
         st.markdown("**1. Publish the app to the share**")
-        st.caption(f"Copies Gjallarhorn and the folder above to `{status['app']}`, where traders' PCs start it: "
-                   "keep that folder. Publishing again updates every trader at their next logon (or when they "
+        st.caption(f"Copies Gjallarhorn and the folder above to `{status['app']}`, where traders' PCs start it. "
+                   "Publishing again updates every trader at their next logon (or when they "
                    "press Restart).")
         if st.button("Publish the app", icon=":material/upload:", key="gj_deploy"):
             r = c.call(lambda: c.huginn().post("/gjallarhorn/deploy", {}))
             if r:
                 st.toast(f"Published {len(r['copied'])} file(s)", icon=":material/check:")
+        _not_following(status["app"])
     with b.container(border=True):
         st.markdown("**2. Send a test pop-up**")
         _test_pop_up()
@@ -295,6 +301,19 @@ def _alerts_using(alerts: list[dict]) -> dict[str, list[str]]:
         for who in ((a.get("channels") or {}).get("gjallarhorn") or {}).get("audience", []):
             used.setdefault(str(who).lower(), []).append(a["name"])
     return used
+
+
+def _not_following(app: str) -> None:
+    """Who would be left behind by a move, or by removing the folder the app left."""
+    seen = c.call(lambda: c.huginn().get("/gjallarhorn/users"), quiet=True) or []
+    old = [u["user"] for u in seen if not u.get("app")]
+    elsewhere = [u["user"] for u in seen if u.get("app") and not gjallarhorn.same_folder(u["app"], app)]
+    if old:
+        st.warning("Need to restart Gjallarhorn before you move a folder (older version): " + ", ".join(old),
+                   icon=":material/restart_alt:")
+    if elsewhere:
+        st.warning("Still start Gjallarhorn from another folder, keep it: " + ", ".join(elsewhere),
+                   icon=":material/folder_shared:")
 
 
 def _groups() -> None:

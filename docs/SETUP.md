@@ -397,7 +397,7 @@ writes acknowledgements back.
   alerts\<YYYY-MM-DD>\<id>.json       one per firing, written by Huginn
   acks\<id>\<user>.json               one per acknowledgement, written by the traders' app
   app\                                the trader app (and its horn sounds), published from Bifrost
-  app\config.json                     where the alerts are, written by Huginn
+  app\config.json                     where the alerts and the app are, written by Huginn
   sounds\<name>.wav                   sounds uploaded from Bifrost
 ```
 
@@ -446,9 +446,13 @@ every trader gets the pop-ups of all of them.
    **To move the alerts to another folder**, change **Shared folder** in Bifrost
    and save: Huginn rewrites `config.json` and every running Gjallarhorn follows
    within seconds. Copy `alerts`, `acks`, `sounds` and `users` there first to keep
-   what is waiting. The `app` folder stays where it was first published, since
-   every PC starts Gjallarhorn from it: do not remove it. Every other Heimdall
-   writing to the old folder needs the new one in its own Bifrost.
+   what is waiting. Every other Heimdall writing to the old folder needs the new
+   one in its own Bifrost.
+
+   **To move the app**, change **App folder** in Bifrost and save (do not move it in
+   Explorer): Huginn copies the app there, and every running Gjallarhorn makes its
+   PC start from the new folder. The old one keeps a `config.json` pointing to it,
+   for PCs that were off: remove it once Bifrost lists nobody still starting from it.
 5. **Groups of traders** (Settings → Gjallarhorn): name a group and pick its
    members by Windows user name. A few minutes after Gjallarhorn starts on a
    PC, that trader shows up in *Traders running Gjallarhorn* (with the PC, when
