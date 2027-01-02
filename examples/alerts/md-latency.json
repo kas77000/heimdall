@@ -1,0 +1,296 @@
+{
+  "connections": [],
+  "scripts": [],
+  "alerts": [
+    {
+      "name": "MD latency: ai3 behind qatt",
+      "description": "Live orders whose market data in ai3 is behind kdb. For each activated order, takes its newest target_oms row (only if written in the last 15 seconds) and the day's volume ai3 had seen in it (lastv). Then looks in qatt for trades of the same stock that kdb had already received before that row was written and that take the day's volume past lastv. An order is listed when kdb had received at least 2 such trades and the first of them arrived 5 seconds or more before ai3 wrote the row: ai3 was at least lag_secs behind. One line per order. Warning for 1 or 2 orders, critical from 3. Notifies again only when a new order appears. Checked every 15 seconds around the APAC opens (06:55 to 12:15 Hong Kong time, weekdays). Both kdb servers must be on the same clock.",
+      "group": "Market data",
+      "severity": "warning",
+      "severity_rules": [
+        {
+          "measure": "rows",
+          "op": ">=",
+          "value": 3,
+          "severity": "critical"
+        }
+      ],
+      "severity_else": "warning",
+      "enabled": false,
+      "interval_secs": 15,
+      "once_a_day": false,
+      "active_hours": {
+        "enabled": true,
+        "days": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ],
+        "windows": [
+          {
+            "start": "06:55",
+            "end": "12:15"
+          }
+        ],
+        "tz": "Asia/Hong_Kong"
+      },
+      "steps": [
+        {
+          "kind": "kdb",
+          "name": "live",
+          "connection": "OMS RT",
+          "mode": "raw",
+          "raw_q": "{[d]\n  t:select date,id_server,id_target,basket,trader,sym,side,algo,size\n    from target\n    where date=d;\n  ids:exec distinct id_target from t;\n  s:select state:last state\n    by date,id_server,id_target\n    from target_state\n    where date=d, id_target in ids;\n  r:select from (t lj s) where state=`activated;\n  o:select oms_time:`time$last time, oms_ms:`int$`time$last time,\n      lastv:last lastv, lastprice:last lastprice, qbid:last qbid, qask:last qask\n    by date,id_server,id_target\n    from target_oms\n    where date=d, id_target in r`id_target;\n  r:0!r ij o;\n  r:update age_secs:0.001*(`int$.z.T)-oms_ms from r;\n  select from r where age_secs within 0 15, lastv>0\n }[.z.D]",
+          "note": "Activated orders with a target_oms row from the last 15 seconds: the day's volume (lastv), last price and quote ai3 held when it wrote it. oms_ms = the row's time in milliseconds since midnight"
+        },
+        {
+          "kind": "compute",
+          "name": "keys",
+          "source": "live",
+          "keep": [
+            "id_server",
+            "id_target",
+            "sym",
+            "lastv",
+            "oms_ms"
+          ],
+          "note": "What the qatt step needs: the order, its stock, ai3's volume and when ai3 wrote it"
+        },
+        {
+          "kind": "kdb",
+          "name": "seen",
+          "connection": "QATT RT",
+          "mode": "raw",
+          "raw_q": "{[k]\n  if[0=count k;\n    :([] id_server:`long$(); id_target:`long$(); qatt_vol:`float$(); missed:`long$(); next_ms:`int$())];\n  q:select sym, ms:`int$`time$time, totalVolume\n    from qatt\n    where sym in (exec distinct sym from k), price>0, size>0, not cond in `GC`IA`AC`AF;\n  f:{[q;s;v;t]\n    x:select from q where sym=s, ms<=t;\n    y:select from x where totalVolume>v;\n    `qatt_vol`missed`next_ms!(\n      $[count x;`float$exec max totalVolume from x;0f];\n      count y;\n      $[count y;exec min ms from y;0Ni])};\n  (select id_server,id_target from k),'f[q]'[k`sym;k`lastv;k`oms_ms]\n }[{{table:keys}}]",
+          "note": "Per order, from qatt up to the row's time: qatt_vol = the day's volume kdb had, missed = trades beyond ai3's volume, next_ms = when kdb received the first of them. Choose your qatt connection here"
+        },
+        {
+          "kind": "compute",
+          "name": "behind",
+          "source": "live",
+          "join_step": "seen",
+          "join_how": "inner",
+          "left_on": [
+            "id_server",
+            "id_target"
+          ],
+          "right_on": [
+            "id_server",
+            "id_target"
+          ],
+          "derive": [
+            {
+              "column": "lag_secs",
+              "expr": "round((oms_ms - next_ms) / 1000, 1)"
+            },
+            {
+              "column": "vol_gap",
+              "expr": "qatt_vol - lastv"
+            }
+          ],
+          "where": "notnull(next_ms) and missed >= 2 and oms_ms - next_ms >= 5000",
+          "keep": [
+            "date",
+            "id_server",
+            "id_target",
+            "basket",
+            "trader",
+            "sym",
+            "side",
+            "algo",
+            "size",
+            "oms_time",
+            "lag_secs",
+            "missed",
+            "lastv",
+            "qatt_vol",
+            "vol_gap",
+            "lastprice"
+          ],
+          "note": "Orders ai3 wrote 5 seconds or more after kdb had trades ai3 had not counted yet (at least 2 trades)"
+        }
+      ],
+      "condition": {
+        "type": "has_rows",
+        "step": "behind"
+      },
+      "rearm": {
+        "mode": "delta",
+        "delta_measure": "rows",
+        "delta_key": "id_server,id_target",
+        "delta_amount": 1.0,
+        "delta_unit": "abs",
+        "delta_direction": "up",
+        "highlight_added": true
+      },
+      "channels": {
+        "gjallarhorn": {
+          "enabled": true,
+          "audience": []
+        }
+      },
+      "formats": [
+        {
+          "column": "lag_secs",
+          "decimals": 1,
+          "suffix": " s"
+        },
+        {
+          "column": "lastv",
+          "decimals": 0,
+          "thousands": true
+        },
+        {
+          "column": "qatt_vol",
+          "decimals": 0,
+          "thousands": true
+        },
+        {
+          "column": "vol_gap",
+          "decimals": 0,
+          "thousands": true
+        }
+      ],
+      "tags": [
+        "market-data",
+        "latency",
+        "open"
+      ]
+    },
+    {
+      "name": "MD latency: ai3 quote vs Bloomberg",
+      "description": "Live orders whose bid and ask in ai3 are not the market's. For each activated order, takes its newest target_oms row (only if written in the last 15 seconds) and the quote ai3 held in it (qbid, qask; not the bid and ask columns, which are VWAP values). Asks B-PIPE for the live BID and ASK of the same stocks. An order is listed when ai3's quote cannot be true against Bloomberg's: ai3's bid is above Bloomberg's ask, or ai3's ask is below Bloomberg's bid, by more than 10 basis points of the mid price. Crossed or empty quotes on either side (auctions) are left out. One line per order. Warning for 1 or 2 orders, critical from 3. Notifies again only when a new order appears. Checked every 30 seconds around the APAC opens (06:55 to 12:15 Hong Kong time, weekdays). The Bloomberg ticker is the stock's code, its ai3 suffix and Equity (005930.KS is 005930 KS Equity); .JP becomes JT.",
+      "group": "Market data",
+      "severity": "warning",
+      "severity_rules": [
+        {
+          "measure": "rows",
+          "op": ">=",
+          "value": 3,
+          "severity": "critical"
+        }
+      ],
+      "severity_else": "warning",
+      "enabled": false,
+      "interval_secs": 30,
+      "once_a_day": false,
+      "active_hours": {
+        "enabled": true,
+        "days": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ],
+        "windows": [
+          {
+            "start": "06:55",
+            "end": "12:15"
+          }
+        ],
+        "tz": "Asia/Hong_Kong"
+      },
+      "steps": [
+        {
+          "kind": "kdb",
+          "name": "live",
+          "connection": "OMS RT",
+          "mode": "raw",
+          "raw_q": "{[d]\n  t:select date,id_server,id_target,basket,trader,sym,side,algo,size\n    from target\n    where date=d;\n  ids:exec distinct id_target from t;\n  s:select state:last state\n    by date,id_server,id_target\n    from target_state\n    where date=d, id_target in ids;\n  r:select from (t lj s) where state=`activated;\n  o:select oms_time:`time$last time, oms_ms:`int$`time$last time,\n      lastv:last lastv, lastprice:last lastprice, qbid:last qbid, qask:last qask\n    by date,id_server,id_target\n    from target_oms\n    where date=d, id_target in r`id_target;\n  r:0!r ij o;\n  r:update age_secs:0.001*(`int$.z.T)-oms_ms from r;\n  r:select from r where age_secs within 0 15, qbid>0, qask>0, qbid<qask;\n  m:(enlist `JP)!enlist `JT;\n  tk:{[m;s] p:\".\" vs string s; e:`$last p; x:m e; `$(first p),\" \",(string $[null x;e;x]),\" Equity\"};\n  update bbg:tk[m] each sym from r\n }[.z.D]",
+          "note": "Activated orders with a target_oms row from the last 15 seconds and a two-sided quote in it; bbg = the Bloomberg ticker, 005930.KS -> 005930 KS Equity, 7203.JP -> 7203 JT Equity"
+        },
+        {
+          "kind": "bloomberg",
+          "name": "prices",
+          "connection": "bpipe",
+          "operation": "snap",
+          "securities": "{{live.bbg}}",
+          "fields": [
+            "BID",
+            "ASK"
+          ],
+          "note": "Live bid and ask, at every check"
+        },
+        {
+          "kind": "compute",
+          "name": "stale",
+          "source": "live",
+          "join_step": "prices",
+          "join_how": "inner",
+          "left_on": [
+            "bbg"
+          ],
+          "right_on": [
+            "bbg"
+          ],
+          "derive": [
+            {
+              "column": "ai3_is",
+              "expr": "'ABOVE' if qbid > ASK else 'BELOW'"
+            },
+            {
+              "column": "off_bps",
+              "expr": "round(max(qbid - ASK, BID - qask) / ((BID + ASK) / 2) * 10000, 1)"
+            }
+          ],
+          "where": "notnull(BID) and notnull(ASK) and BID > 0 and ASK > 0 and BID < ASK and max(qbid - ASK, BID - qask) / ((BID + ASK) / 2) * 10000 > 10",
+          "keep": [
+            "date",
+            "id_server",
+            "id_target",
+            "basket",
+            "trader",
+            "sym",
+            "side",
+            "algo",
+            "size",
+            "oms_time",
+            "ai3_is",
+            "off_bps",
+            "qbid",
+            "qask",
+            "BID",
+            "ASK"
+          ],
+          "note": "ai3's bid above Bloomberg's ask, or ai3's ask below Bloomberg's bid, by more than 10 bps of the mid"
+        }
+      ],
+      "condition": {
+        "type": "has_rows",
+        "step": "stale"
+      },
+      "rearm": {
+        "mode": "delta",
+        "delta_measure": "rows",
+        "delta_key": "id_server,id_target",
+        "delta_amount": 1.0,
+        "delta_unit": "abs",
+        "delta_direction": "up",
+        "highlight_added": true
+      },
+      "channels": {
+        "gjallarhorn": {
+          "enabled": true,
+          "audience": []
+        }
+      },
+      "formats": [
+        {
+          "column": "off_bps",
+          "decimals": 1,
+          "suffix": " bps"
+        }
+      ],
+      "tags": [
+        "market-data",
+        "latency",
+        "open",
+        "bloomberg"
+      ]
+    }
+  ],
+  "schedules": []
+}
